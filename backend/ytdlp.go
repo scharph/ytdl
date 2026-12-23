@@ -20,7 +20,11 @@ import (
 	"time"
 )
 
-const maxPlaylistItems = 200
+const (
+	maxPlaylistItems = 200
+	searchResults    = 20
+	maxQueryLength   = 200
+)
 
 // Markers that make our own yt-dlp output lines unambiguous.
 const (
@@ -41,7 +45,7 @@ type YtDlp struct {
 }
 
 type Info struct {
-	Type      string  `json:"type"` // video | playlist
+	Type      string  `json:"type"` // video | playlist | search
 	URL       string  `json:"url"`
 	Title     string  `json:"title"`
 	Uploader  string  `json:"uploader"`
@@ -190,6 +194,17 @@ func (y *YtDlp) Info(ctx context.Context, rawURL string) (Info, error) {
 		return Info{}, ytdlpError(stderr.String(), err)
 	}
 	return parseInfo(stdout.Bytes())
+}
+
+// Search looks for videos on YouTube. The query cannot be taken for an option
+// or another extractor, because it follows "--" and the "ytsearch" prefix.
+func (y *YtDlp) Search(ctx context.Context, query string) (Info, error) {
+	info, err := y.Info(ctx, fmt.Sprintf("ytsearch%d:%s", searchResults, query))
+	if err != nil {
+		return Info{}, err
+	}
+	info.Type, info.Title, info.URL, info.Truncated = "search", query, "", false
+	return info, nil
 }
 
 func ytdlpError(stderr string, err error) error {

@@ -1,6 +1,7 @@
-import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, computed, effect, inject, signal } from '@angular/core';
+import { Title } from '@angular/platform-browser';
 import { FormsModule } from '@angular/forms';
-import { ConfirmationService } from '@openng/optimus-ui/api';
+import { ConfirmationService, MessageService } from '@openng/optimus-ui/api';
 import { Button } from '@openng/optimus-ui/button';
 import { Checkbox } from '@openng/optimus-ui/checkbox';
 import { ConfirmDialog } from '@openng/optimus-ui/confirmdialog';
@@ -9,9 +10,12 @@ import { Message } from '@openng/optimus-ui/message';
 import { ProgressBar } from '@openng/optimus-ui/progressbar';
 import { Select } from '@openng/optimus-ui/select';
 import { SelectButton } from '@openng/optimus-ui/selectbutton';
+import { Skeleton } from '@openng/optimus-ui/skeleton';
+import { Tab, TabList, TabPanel, TabPanels, Tabs } from '@openng/optimus-ui/tabs';
 import { Tag } from '@openng/optimus-ui/tag';
+import { Toast } from '@openng/optimus-ui/toast';
 import { Api, Download, Format, MediaInfo, Status, errorMessage } from './api';
-import { bytes, duration } from './format';
+import { bytes, dateTime, duration } from './format';
 import { TagEditor } from './tag-editor';
 
 const RESOLUTIONS = [2160, 1440, 1080, 720, 480, 360];
@@ -27,10 +31,17 @@ const RESOLUTIONS = [2160, 1440, 1080, 720, 480, 360];
     ProgressBar,
     Select,
     SelectButton,
+    Skeleton,
+    Tab,
+    TabList,
+    TabPanel,
+    TabPanels,
+    Tabs,
     Tag,
     TagEditor,
+    Toast,
   ],
-  providers: [ConfirmationService],
+  providers: [ConfirmationService, MessageService],
   selector: 'app-root',
   styleUrl: './app.css',
   templateUrl: './app.html',
@@ -38,12 +49,14 @@ const RESOLUTIONS = [2160, 1440, 1080, 720, 480, 360];
 export class App {
   protected readonly api = inject(Api);
   private readonly confirmation = inject(ConfirmationService);
+  private readonly messages = inject(MessageService);
 
+  // Kept in the URL so that a reload stays on the same tab.
+  protected readonly tab = signal(location.hash === '#downloads' ? 'downloads' : 'add');
   protected readonly url = signal('');
   protected readonly loading = signal(false);
   protected readonly adding = signal(false);
   protected readonly error = signal('');
-  protected readonly notice = signal('');
   protected readonly info = signal<MediaInfo | null>(null);
   protected readonly selected = signal<string[]>([]);
   protected readonly format = signal<Format>('mp3');
@@ -64,7 +77,7 @@ export class App {
     return [
       { label: 'Beste Qualität', value: 'best' },
       ...RESOLUTIONS.filter((r) => r <= max).map((r) => ({
-        label: this.info()?.type === 'playlist' ? `Bis ${r}p` : `${r}p`,
+        label: this.info()?.type === 'video' ? `${r}p` : `Bis ${r}p`,
         value: String(r),
       })),
     ];
@@ -78,8 +91,11 @@ export class App {
     this.api.downloads().filter((d) => ['completed', 'failed', 'canceled'].includes(d.status)),
   );
 
+  protected readonly pending = computed(() => this.api.downloads().length - this.finished().length);
+
   protected readonly duration = duration;
   protected readonly bytes = bytes;
+  protected readonly dateTime = dateTime;
 
   protected readonly status: Record<
     Status,
@@ -95,6 +111,25 @@ export class App {
 
   constructor() {
     inject(DestroyRef).onDestroy(this.api.connect());
+    // Shows running downloads in the browser tab while the page is in the background.
+    const title = inject(Title);
+    effect(() => title.setTitle((this.pending() ? `(${this.pending()}) ` : '') + 'YT Downloader'));
+  }
+
+  protected select(tab: string | number | undefined): void {
+    this.tab.set(String(tab));
+    history.replaceState(null, '', tab === 'downloads' ? '#downloads' : location.pathname);
+  }
+
+  /** Starts the search right away when a link is pasted. */
+  protected pasted(event: ClipboardEvent): void {
+    if (/^https?:\/\/\S+$/.test(event.clipboardData?.getData('text').trim() ?? '')) {
+      setTimeout(() => void this.load()); // after the field has taken the text
+    }
+  }
+
+  protected percent(progress: number): string {
+    return `${Math.round(progress)} %`;
   }
 
   protected async load(): Promise<void> {
@@ -103,9 +138,11 @@ export class App {
     this.reset();
     this.loading.set(true);
     try {
-      const info = await this.api.info(url);
+      // Anything that is not a link is a search on YouTube.
+      const info = await (/^https?:\/\//i.test(url) ? this.api.info(url) : this.api.search(url));
       this.info.set(info);
-      this.selected.set((info.entries ?? []).map((e) => e.url));
+      // A playlist is usually wanted as a whole, search results are not.
+      this.selected.set(info.type === 'playlist' ? (info.entries ?? []).map((e) => e.url) : []);
       if (!this.qualities().some((q) => q.value === this.quality())) this.quality.set('best');
     } catch (e) {
       this.error.set(errorMessage(e));
@@ -118,8 +155,7 @@ export class App {
     const info = this.info();
     if (!info) return;
     const chosen = new Set(this.selected());
-    const items =
-      info.type === 'playlist' ? this.entries().filter((e) => chosen.has(e.url)) : [info];
+    const items = info.type === 'video' ? [info] : this.entries().filter((e) => chosen.has(e.url));
     this.adding.set(true);
     this.error.set('');
     try {
@@ -131,9 +167,13 @@ export class App {
       });
       this.reset();
       this.url.set('');
-      if (skipped) {
-        this.notice.set(`${added} hinzugefügt, ${skipped} bereits in der Warteschlange.`);
-      }
+      this.select('downloads');
+      this.messages.add({
+        severity: added ? 'success' : 'info',
+        summary: added === 1 ? '1 Download hinzugefügt' : `${added} Downloads hinzugefügt`,
+        detail: skipped ? `${skipped} bereits in der Warteschlange` : undefined,
+        life: 4000,
+      });
     } catch (e) {
       this.error.set(errorMessage(e));
     } finally {
@@ -183,6 +223,5 @@ export class App {
   private reset(): void {
     this.info.set(null);
     this.error.set('');
-    this.notice.set('');
   }
 }

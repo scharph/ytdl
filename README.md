@@ -3,6 +3,7 @@
 Selbst gehosteter YouTube-Downloader: Go-Backend mit Warteschlange (yt-dlp, ffmpeg), Angular-Oberfläche mit [Optimus UI](https://optimus.openng.org/), ein Container.
 
 - Videos, Playlists und Kanäle (bis 200 Einträge pro Link)
+- YouTube-Suche nach Stichwort mit Auswahl aus 20 Treffern
 - MP3 (Standard), M4A, Opus oder MP4 in wählbarer Auflösung
 - Musik-Metadaten und Cover aus dem Internet, automatisch oder von Hand bearbeitet
 - Live-Fortschritt, Abbrechen, Wiederholen; die Warteschlange übersteht Neustarts
@@ -54,6 +55,7 @@ Die Oberfläche läuft auf <http://localhost:4200> und leitet `/api` an Port 808
 | Methode | Pfad | Zweck |
 | --- | --- | --- |
 | POST | `/api/info` | Metadaten zu `{url}` |
+| POST | `/api/search` | YouTube-Treffer zu `{query}` |
 | GET | `/api/downloads` | Liste |
 | POST | `/api/downloads` | `{format, quality, autoTags, items: [{url, title, thumbnail}]}` |
 | POST | `/api/downloads/{id}/cancel`, `/retry` | Abbrechen, wiederholen |

@@ -1,6 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
+import { MessageService } from '@openng/optimus-ui/api';
 import { Api, Download } from './api';
 import { App } from './app';
 import { bytes, duration } from './format';
@@ -19,6 +20,7 @@ const job = (over: Partial<Download>): Download => ({
   progress: 100,
   speed: 0,
   eta: 0,
+  createdAt: '2026-12-23T10:00:00Z',
   ...over,
 });
 
@@ -30,6 +32,14 @@ describe('App', () => {
       'EventSource',
       class {
         close() {}
+      },
+    );
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
       },
     );
     vi.stubGlobal('matchMedia', () => ({
@@ -44,7 +54,10 @@ describe('App', () => {
     http = TestBed.inject(HttpTestingController);
   });
 
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    history.replaceState(null, '', '/');
+  });
 
   it('shows the save link only for completed downloads', async () => {
     const fixture = TestBed.createComponent(App);
@@ -58,6 +71,8 @@ describe('App', () => {
       '/api/downloads/1/file',
     ]);
     expect(el.textContent).toContain('Kaputt');
+    expect(document.title).toBe('YT Downloader');
+    expect(el.querySelector('time')?.textContent).toContain('23.12.2026');
   });
 
   it('queues only the selected playlist entries', async () => {
@@ -71,6 +86,7 @@ describe('App', () => {
       .flush({ type: 'playlist', title: 'P', entries: [entry('a'), entry('b')] });
     await loading;
     app.selected.set(['b']);
+    const toast = vi.spyOn(fixture.debugElement.injector.get(MessageService), 'add');
     const adding = app.add();
     const req = http.expectOne('/api/downloads');
     expect(req.request.body).toEqual({
@@ -82,12 +98,36 @@ describe('App', () => {
     req.flush({ added: 1, skipped: 0 });
     await adding;
     expect(app.info()).toBeNull();
+    expect(app.tab()).toBe('downloads');
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ severity: 'success', summary: '1 Download hinzugefügt' }),
+    );
+    expect(location.hash).toBe('#downloads');
+  });
+
+  it('searches for a keyword and preselects nothing', async () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance as any;
+    app.url.set('big buck bunny');
+    const loading = app.load();
+    const req = http.expectOne('/api/search');
+    expect(req.request.body).toEqual({ query: 'big buck bunny' });
+    req.flush({
+      type: 'search',
+      title: 'big buck bunny',
+      entries: [{ url: 'a', title: 'Result A', uploader: 'Blender', thumbnail: '' }],
+    });
+    await loading;
+    await fixture.whenStable();
+    expect(app.selected()).toEqual([]);
+    expect(fixture.nativeElement.textContent).toContain('Suchergebnisse für „big buck bunny“');
+    expect(fixture.nativeElement.textContent).toContain('Result A');
   });
 
   it('shows the server error', async () => {
     const fixture = TestBed.createComponent(App);
     const app = fixture.componentInstance as any;
-    app.url.set('https://example.com');
+    app.url.set('https://example.com/x');
     const loading = app.load();
     http
       .expectOne('/api/info')

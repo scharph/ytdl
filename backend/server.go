@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -28,6 +29,7 @@ func NewServer(cfg Config, yt *YtDlp, meta *Metadata, m *Manager, done <-chan st
 	s := &Server{cfg: cfg, yt: yt, meta: meta, m: m, infoSem: make(chan struct{}, 3), done: done}
 	api := http.NewServeMux()
 	api.HandleFunc("POST /api/info", s.info)
+	api.HandleFunc("POST /api/search", s.search)
 	api.HandleFunc("GET /api/downloads", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, m.List()) })
 	api.HandleFunc("POST /api/downloads", s.add)
 	api.HandleFunc("POST /api/downloads/{id}/cancel", s.action(m.Cancel))
@@ -80,6 +82,26 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
+	s.lookup(w, r, func(ctx context.Context) (Info, error) { return s.yt.Info(ctx, req.URL) })
+}
+
+func (s *Server) search(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Query string `json:"query"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	query := strings.Join(strings.Fields(req.Query), " ")
+	if query == "" || len(query) > maxQueryLength {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("der Suchbegriff muss 1 bis %d Zeichen lang sein", maxQueryLength))
+		return
+	}
+	s.lookup(w, r, func(ctx context.Context) (Info, error) { return s.yt.Search(ctx, query) })
+}
+
+// lookup runs a yt-dlp query with a time limit, a few at a time.
+func (s *Server) lookup(w http.ResponseWriter, r *http.Request, f func(context.Context) (Info, error)) {
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
 	select {
@@ -89,7 +111,7 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, errors.New("Server ist ausgelastet"))
 		return
 	}
-	info, err := s.yt.Info(ctx, req.URL)
+	info, err := f(ctx)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err)
 		return

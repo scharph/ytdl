@@ -6,7 +6,7 @@ export type Format = 'mp4' | 'mp3' | 'm4a' | 'opus';
 export type Status = 'queued' | 'downloading' | 'processing' | 'completed' | 'failed' | 'canceled';
 
 export interface MediaInfo {
-  type: 'video' | 'playlist';
+  type: 'video' | 'playlist' | 'search';
   url: string;
   title: string;
   uploader: string;
@@ -49,6 +49,8 @@ export interface Download {
   filename?: string;
   size?: number;
   error?: string;
+  createdAt: string;
+  finishedAt?: string;
   tags?: Tags;
   tagStatus?: 'matched' | 'none' | 'failed' | 'edited';
 }
@@ -77,6 +79,10 @@ export class Api {
 
   info(url: string): Promise<MediaInfo> {
     return firstValueFrom(this.http.post<MediaInfo>('/api/info', { url }));
+  }
+
+  search(query: string): Promise<MediaInfo> {
+    return firstValueFrom(this.http.post<MediaInfo>('/api/search', { query }));
   }
 
   add(request: AddRequest): Promise<{ added: number; skipped: number }> {

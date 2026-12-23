@@ -19,6 +19,7 @@ import (
 const fakeYtDlp = `#!/bin/sh
 for a in "$@"; do last="$a"; [ "$prev" = "-P" ] && case "$a" in temp:*) ;; *) dir="$a";; esac; prev="$a"; done
 case "$last" in
+  ytsearch20:*) echo '{"_type":"playlist","title":"x","entries":[{"_type":"url","url":"https://www.youtube.com/watch?v=a","title":"A","channel":"Ch","duration":61,"thumbnails":[{"url":"t1"},{"url":"t2"}]}]}'; exit 0;;
   *info*) echo '{"_type":"video","title":"Clip","webpage_url":"https://youtu.be/info","formats":[{"vcodec":"h264","width":1080,"height":1920},{"vcodec":"none"}]}'; exit 0;;
   *fail*) echo 'ERROR: Video unavailable' >&2; exit 1;;
 esac
@@ -231,6 +232,25 @@ func TestValidation(t *testing.T) {
 	code, _, body := e.req(t, "POST", "/api/info", `{"url":"https://www.youtube.com/info"}`)
 	if code != 200 || !strings.Contains(body, `"maxHeight":1080`) {
 		t.Errorf("info: %d %s", code, body)
+	}
+}
+
+func TestSearch(t *testing.T) {
+	e := setup(t, nil)
+	code, _, body := e.req(t, "POST", "/api/search", `{"query":"  --exec  cats "}`)
+	var info Info
+	if err := json.Unmarshal([]byte(body), &info); err != nil || code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	want := Info{Type: "video", URL: "https://www.youtube.com/watch?v=a", Title: "A", Uploader: "Ch", Thumbnail: "t2", Duration: 61}
+	if info.Type != "search" || info.Title != "--exec cats" || len(info.Entries) != 1 || info.Entries[0].URL != want.URL ||
+		info.Entries[0].Uploader != "Ch" || info.Entries[0].Thumbnail != "t2" {
+		t.Errorf("%+v", info)
+	}
+	for _, q := range []string{"", "   ", strings.Repeat("a", 201)} {
+		if code, _, _ := e.req(t, "POST", "/api/search", `{"query":"`+q+`"}`); code != 400 {
+			t.Errorf("%q: %d", q, code)
+		}
 	}
 }
 

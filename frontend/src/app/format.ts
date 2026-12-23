@@ -15,3 +15,9 @@ export function bytes(n: number): string {
   }
   return `${n.toLocaleString('de', { maximumFractionDigits: i > 1 ? 1 : 0 })} ${units[i]}`;
 }
+
+const dateFormat = new Intl.DateTimeFormat('de', { dateStyle: 'medium', timeStyle: 'short' });
+
+export function dateTime(iso: string): string {
+  return dateFormat.format(new Date(iso));
+}
