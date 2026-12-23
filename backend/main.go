@@ -29,13 +29,17 @@ func run() error {
 
 	yt := &YtDlp{cfg: cfg}
 	meta := NewMetadata(cfg.Python)
+	settings, err := LoadSettings(filepath.Join(cfg.ConfigDir, "settings.json"))
+	if err != nil {
+		return err
+	}
 	m, err := NewManager(yt, meta, cfg.DownloadDir, filepath.Join(cfg.ConfigDir, "downloads.json"), cfg.MaxConcurrent)
 	if err != nil {
 		return err
 	}
 	defer m.Close()
 
-	srv := &http.Server{Addr: cfg.Addr, Handler: NewServer(cfg, yt, meta, m, ctx.Done()), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: cfg.Addr, Handler: NewServer(cfg, yt, meta, settings, m, ctx.Done()), ReadHeaderTimeout: 10 * time.Second}
 	failed := make(chan error, 1)
 	go func() { failed <- srv.ListenAndServe() }()
 	slog.Info("listening", "addr", cfg.Addr, "auth", cfg.AuthUser != "")

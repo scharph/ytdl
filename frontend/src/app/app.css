@@ -235,6 +235,11 @@ p-tabs > [aria-live]:not(:empty) {
   }
 }
 
+@media (max-width: 30rem) {
+  .wide {
+    display: none;
+  }
+}
 @media (max-width: 48rem) {
   img,
   .placeholder,
@@ -253,5 +258,16 @@ p-tabs > [aria-live]:not(:empty) {
   .downloads time {
     flex: 1;
     align-self: center;
+  }
+  /* Title beside the thumbnail, length and actions on a line below. */
+  .entries .entry {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .entries .entry img {
+    width: 4rem;
+  }
+  .entries .entry label {
+    flex: 1 1 calc(100% - 7.5rem);
   }
 }

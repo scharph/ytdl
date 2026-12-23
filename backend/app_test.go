@@ -19,7 +19,9 @@ import (
 const fakeYtDlp = `#!/bin/sh
 for a in "$@"; do last="$a"; [ "$prev" = "-P" ] && case "$a" in temp:*) ;; *) dir="$a";; esac; prev="$a"; done
 case "$last" in
-  ytsearch20:*) echo '{"_type":"playlist","title":"x","entries":[{"_type":"url","url":"https://www.youtube.com/watch?v=a","title":"A","channel":"Ch","duration":61,"thumbnails":[{"url":"t1"},{"url":"t2"}]}]}'; exit 0;;
+  *previewfail*) echo 'ERROR: Video unavailable' >&2; exit 1;;
+  *preview*) printf AUDIODATA; exit 0;;
+  ytsearch20:*) echo '{"_type":"playlist","title":"x","entries":[{"_type":"url","url":"https://www.youtube.com/channel/UC1","title":"Chan"},{"_type":"url","url":"https://www.youtube.com/watch?v=a","title":"A","channel":"Ch","duration":61,"thumbnails":[{"url":"t1"},{"url":"t2"}]}]}'; exit 0;;
   *info*) echo '{"_type":"video","title":"Clip","webpage_url":"https://youtu.be/info","formats":[{"vcodec":"h264","width":1080,"height":1920},{"vcodec":"none"}]}'; exit 0;;
   *fail*) echo 'ERROR: Video unavailable' >&2; exit 1;;
 esac
@@ -84,8 +86,12 @@ func setup(t *testing.T, mod func(*Config)) *testEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
+	settings, err := LoadSettings(filepath.Join(root, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan struct{})
-	srv := httptest.NewServer(NewServer(cfg, yt, NewMetadata("python3"), m, done))
+	srv := httptest.NewServer(NewServer(cfg, yt, NewMetadata("python3"), settings, m, done))
 	t.Cleanup(func() { close(done); srv.Close(); m.Close() })
 	return &testEnv{tagger, cfg, m, srv}
 }
@@ -251,6 +257,49 @@ func TestSearch(t *testing.T) {
 		if code, _, _ := e.req(t, "POST", "/api/search", `{"query":"`+q+`"}`); code != 400 {
 			t.Errorf("%q: %d", q, code)
 		}
+	}
+}
+
+func TestPreview(t *testing.T) {
+	e := setup(t, nil)
+	if code, h, body := e.req(t, "GET", "/api/preview?url=https%3A%2F%2Fyoutu.be%2Fpreview", ""); code != 200 || body != "AUDIODATA" || h.Get("Content-Type") == "" {
+		t.Errorf("%d %q %v", code, body, h)
+	}
+	if code, _, body := e.req(t, "GET", "/api/preview?url=https%3A%2F%2Fyoutu.be%2Fpreviewfail", ""); code != 502 || !strings.Contains(body, "Video unavailable") {
+		t.Errorf("%d %s", code, body)
+	}
+	if code, _, _ := e.req(t, "GET", "/api/preview?url=http%3A%2F%2Flocalhost%2Fpreview", ""); code != 400 {
+		t.Errorf("foreign host: %d", code)
+	}
+	if left, _ := os.ReadDir(e.cfg.TempDir); len(left) != 0 {
+		t.Errorf("temp not cleaned: %v", left)
+	}
+}
+
+func TestSettings(t *testing.T) {
+	e := setup(t, nil)
+	if _, _, body := e.req(t, "GET", "/api/settings", ""); !strings.Contains(body, `"formats":["mp3","m4a","opus","mp4"]`) {
+		t.Fatalf("defaults: %s", body)
+	}
+	for _, bad := range []string{
+		`{"formats":[],"quality":"best"}`, `{"formats":["exe"],"quality":"best"}`,
+		`{"formats":["mp3","mp3"],"quality":"best"}`, `{"formats":["mp3"],"quality":"4k"}`,
+	} {
+		if code, _, _ := e.req(t, "PUT", "/api/settings", bad); code != 400 {
+			t.Errorf("%s: %d", bad, code)
+		}
+	}
+	if code, _, body := e.req(t, "PUT", "/api/settings", `{"formats":["mp4","opus"],"quality":"720","autoTags":false}`); code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	saved, err := LoadSettings(filepath.Join(e.cfg.ConfigDir, "settings.json"))
+	if err != nil || saved.Get().Formats[0] != "mp4" || saved.Get().Quality != "720" || saved.Get().AutoTags {
+		t.Fatalf("%v %+v", err, saved)
+	}
+	// A request without a format uses the first configured one.
+	e.req(t, "POST", "/api/downloads", `{"items":[{"url":"https://youtu.be/ok"}]}`)
+	if j := e.m.List()[0]; j.Format != "mp4" || j.Quality != "720" {
+		t.Errorf("%s %s", j.Format, j.Quality)
 	}
 }
 

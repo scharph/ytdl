@@ -4,6 +4,8 @@ Selbst gehosteter YouTube-Downloader: Go-Backend mit Warteschlange (yt-dlp, ffmp
 
 - Videos, Playlists und Kanäle (bis 200 Einträge pro Link)
 - YouTube-Suche nach Stichwort mit Auswahl aus 20 Treffern
+- Vorhören vor dem Download und Anhören fertiger Dateien im Browser
+- Einstellungen für angebotene Formate, deren Reihenfolge, Videoauflösung und Metadatensuche
 - MP3 (Standard), M4A, Opus oder MP4 in wählbarer Auflösung
 - Musik-Metadaten und Cover aus dem Internet, automatisch oder von Hand bearbeitet
 - Live-Fortschritt, Abbrechen, Wiederholen; die Warteschlange übersteht Neustarts
@@ -56,6 +58,7 @@ Die Oberfläche läuft auf <http://localhost:4200> und leitet `/api` an Port 808
 | --- | --- | --- |
 | POST | `/api/info` | Metadaten zu `{url}` |
 | POST | `/api/search` | YouTube-Treffer zu `{query}` |
+| GET | `/api/preview?url=` | Tonspur als Stream zum Vorhören |
 | GET | `/api/downloads` | Liste |
 | POST | `/api/downloads` | `{format, quality, autoTags, items: [{url, title, thumbnail}]}` |
 | POST | `/api/downloads/{id}/cancel`, `/retry` | Abbrechen, wiederholen |
@@ -63,6 +66,7 @@ Die Oberfläche läuft auf <http://localhost:4200> und leitet `/api` an Port 808
 | GET | `/api/downloads/{id}/file` | Datei laden |
 | PUT | `/api/downloads/{id}/tags` | Tags einer Audiodatei schreiben |
 | GET | `/api/metadata?title=&artist=` | Treffer bei MusicBrainz |
+| GET, PUT | `/api/settings` | Einstellungen `{formats, quality, autoTags}` |
 | GET | `/api/events` | Liste bei jeder Änderung (SSE) |
 | GET | `/api/health` | Healthcheck, ohne Login |
 

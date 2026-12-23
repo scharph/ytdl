@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"net/http"
 	"os"
@@ -20,16 +21,19 @@ type Server struct {
 	cfg     Config
 	yt      *YtDlp
 	meta    *Metadata
+	set     *SettingsStore
 	m       *Manager
 	infoSem chan struct{}
+	prevSem chan struct{}
 	done    <-chan struct{} // closed on shutdown to end event streams
 }
 
-func NewServer(cfg Config, yt *YtDlp, meta *Metadata, m *Manager, done <-chan struct{}) http.Handler {
-	s := &Server{cfg: cfg, yt: yt, meta: meta, m: m, infoSem: make(chan struct{}, 3), done: done}
+func NewServer(cfg Config, yt *YtDlp, meta *Metadata, set *SettingsStore, m *Manager, done <-chan struct{}) http.Handler {
+	s := &Server{cfg: cfg, yt: yt, meta: meta, set: set, m: m, infoSem: make(chan struct{}, 3), prevSem: make(chan struct{}, 3), done: done}
 	api := http.NewServeMux()
 	api.HandleFunc("POST /api/info", s.info)
 	api.HandleFunc("POST /api/search", s.search)
+	api.HandleFunc("GET /api/preview", s.preview)
 	api.HandleFunc("GET /api/downloads", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, m.List()) })
 	api.HandleFunc("POST /api/downloads", s.add)
 	api.HandleFunc("POST /api/downloads/{id}/cancel", s.action(m.Cancel))
@@ -40,6 +44,8 @@ func NewServer(cfg Config, yt *YtDlp, meta *Metadata, m *Manager, done <-chan st
 	api.HandleFunc("GET /api/downloads/{id}/file", s.file)
 	api.HandleFunc("PUT /api/downloads/{id}/tags", s.setTags)
 	api.HandleFunc("GET /api/metadata", s.searchMetadata)
+	api.HandleFunc("GET /api/settings", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, set.Get()) })
+	api.HandleFunc("PUT /api/settings", s.setSettings)
 	api.HandleFunc("GET /api/events", s.events)
 	if cfg.StaticDir != "" {
 		api.Handle("GET /", http.FileServer(http.Dir(cfg.StaticDir)))
@@ -100,6 +106,32 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	s.lookup(w, r, func(ctx context.Context) (Info, error) { return s.yt.Search(ctx, query) })
 }
 
+// preview streams the audio of a video that is not downloaded yet.
+func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
+	u := r.URL.Query().Get("url")
+	if err := s.yt.validateURL(u); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	select {
+	case s.prevSem <- struct{}{}:
+		defer func() { <-s.prevSem }()
+	default:
+		writeError(w, http.StatusServiceUnavailable, errors.New("es laufen schon zu viele Vorschauen"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Minute)
+	defer cancel()
+	err := s.yt.Preview(ctx, u, func(contentType string) io.Writer {
+		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("Cache-Control", "no-store")
+		return w
+	})
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err)
+	}
+}
+
 // lookup runs a yt-dlp query with a time limit, a few at a time.
 func (s *Server) lookup(w http.ResponseWriter, r *http.Request, f func(context.Context) (Info, error)) {
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
@@ -134,7 +166,9 @@ func (s *Server) add(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	req.Format = cmp.Or(req.Format, "mp3")
+	defaults := s.set.Get()
+	req.Format = cmp.Or(req.Format, defaults.Formats[0])
+	req.Quality = cmp.Or(req.Quality, defaults.Quality)
 	if req.Format != "mp4" {
 		req.Quality = "best"
 	}
@@ -159,6 +193,22 @@ func (s *Server) add(w http.ResponseWriter, r *http.Request) {
 	}
 	added := s.m.Add(jobs)
 	writeJSON(w, http.StatusCreated, map[string]int{"added": added, "skipped": len(jobs) - added})
+}
+
+func (s *Server) setSettings(w http.ResponseWriter, r *http.Request) {
+	var v Settings
+	if !readJSON(w, r, &v) {
+		return
+	}
+	if err := v.validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.set.Set(v); err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (s *Server) searchMetadata(w http.ResponseWriter, r *http.Request) {

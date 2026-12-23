@@ -3,6 +3,21 @@ import { Injectable, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
 export type Format = 'mp4' | 'mp3' | 'm4a' | 'opus';
+
+export const ALL_FORMATS: Format[] = ['mp3', 'm4a', 'opus', 'mp4'];
+export const FORMAT_LABELS: Record<Format, string> = {
+  mp3: 'MP3',
+  m4a: 'M4A',
+  opus: 'Opus',
+  mp4: 'Video (MP4)',
+};
+
+export interface Settings {
+  /** Offered formats; the first one is the default. */
+  formats: Format[];
+  quality: string;
+  autoTags: boolean;
+}
 export type Status = 'queued' | 'downloading' | 'processing' | 'completed' | 'failed' | 'canceled';
 
 export interface MediaInfo {
@@ -67,6 +82,8 @@ export class Api {
   private readonly http = inject(HttpClient);
   readonly downloads = signal<Download[]>([]);
   readonly connected = signal(true);
+  /** The server's defaults, until the stored settings have arrived. */
+  readonly settings = signal<Settings>({ formats: ALL_FORMATS, quality: 'best', autoTags: true });
 
   /** Keeps `downloads` in sync. EventSource reconnects on its own. */
   connect(): () => void {
@@ -75,6 +92,22 @@ export class Api {
     source.onmessage = (e) => this.downloads.set(JSON.parse(e.data));
     source.onerror = () => this.connected.set(false);
     return () => source.close();
+  }
+
+  async loadSettings(): Promise<void> {
+    this.settings.set(await firstValueFrom(this.http.get<Settings>('/api/settings')));
+  }
+
+  /** Shows the change at once and takes it back if the server refuses it. */
+  async saveSettings(settings: Settings): Promise<void> {
+    const before = this.settings();
+    this.settings.set(settings);
+    try {
+      await firstValueFrom(this.http.put('/api/settings', settings));
+    } catch (e) {
+      this.settings.set(before);
+      throw e;
+    }
   }
 
   info(url: string): Promise<MediaInfo> {
@@ -111,6 +144,11 @@ export class Api {
 
   setTags(id: string, tags: Tags): Promise<unknown> {
     return firstValueFrom(this.http.put(`/api/downloads/${id}/tags`, tags));
+  }
+
+  /** Audio stream of a video that is not downloaded yet. */
+  previewUrl(url: string): string {
+    return `/api/preview?url=${encodeURIComponent(url)}`;
   }
 
   fileUrl(id: string): string {

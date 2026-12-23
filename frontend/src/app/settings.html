@@ -1,0 +1,84 @@
+<div aria-live="polite">
+  @if (error()) {
+    <p-message severity="error">{{ error() }}</p-message>
+  }
+</div>
+
+<section aria-labelledby="set-formats">
+  <h2 id="set-formats">Formate</h2>
+  <p class="muted">
+    Das oberste Format ist der Standard des Download-Knopfs. Die übrigen aktiven Formate stehen im
+    Aufklappmenü daneben.
+  </p>
+  <ul>
+    @for (r of rows(); track r.value; let i = $index) {
+      <li>
+        <p-checkbox
+          [inputId]="'fmt-' + r.value"
+          [name]="'fmt-' + r.value"
+          [binary]="true"
+          [disabled]="r.active && api.settings().formats.length === 1"
+          [ngModel]="r.active"
+          (ngModelChange)="toggle(r.value, $event)"
+        />
+        <label [for]="'fmt-' + r.value">{{ r.label }}</label>
+        @if (i === 0) {
+          <p-tag value="Standard" severity="success" />
+        }
+        @if (r.active) {
+          <p-button
+            icon="pi pi-arrow-up"
+            [text]="true"
+            severity="secondary"
+            [disabled]="i === 0"
+            [ariaLabel]="r.label + ' nach oben'"
+            title="Nach oben"
+            (onClick)="move(i, -1)"
+          />
+          <p-button
+            icon="pi pi-arrow-down"
+            [text]="true"
+            severity="secondary"
+            [disabled]="i === api.settings().formats.length - 1"
+            [ariaLabel]="r.label + ' nach unten'"
+            title="Nach unten"
+            (onClick)="move(i, 1)"
+          />
+        }
+      </li>
+    }
+  </ul>
+</section>
+
+<section aria-labelledby="set-video">
+  <h2 id="set-video">Video</h2>
+  <div class="field">
+    <label for="quality">Auflösung</label>
+    <p-select
+      inputId="quality"
+      [options]="qualities"
+      optionLabel="label"
+      optionValue="value"
+      [ngModel]="api.settings().quality"
+      (ngModelChange)="update({ quality: $event })"
+    />
+  </div>
+</section>
+
+<section aria-labelledby="set-meta">
+  <h2 id="set-meta">Metadaten</h2>
+  <div class="field">
+    <p-checkbox
+      inputId="autoTags"
+      name="autoTags"
+      [binary]="true"
+      [ngModel]="api.settings().autoTags"
+      (ngModelChange)="update({ autoTags: $event })"
+    />
+    <label for="autoTags">Bei Audio-Downloads online nach Metadaten suchen</label>
+  </div>
+  <p class="muted">
+    Sucht Titel, Album, Jahr und Cover bei MusicBrainz. Alles lässt sich danach noch bearbeiten.
+  </p>
+</section>
+<p class="muted">Änderungen werden sofort gespeichert und gelten auf allen Geräten.</p>

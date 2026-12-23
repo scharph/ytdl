@@ -5,6 +5,7 @@ import { MessageService } from '@openng/optimus-ui/api';
 import { Api, Download } from './api';
 import { App } from './app';
 import { bytes, duration } from './format';
+import { SettingsPanel } from './settings';
 import { TagEditor } from './tag-editor';
 
 const job = (over: Partial<Download>): Download => ({
@@ -85,6 +86,8 @@ describe('App', () => {
       .expectOne('/api/info')
       .flush({ type: 'playlist', title: 'P', entries: [entry('a'), entry('b')] });
     await loading;
+    expect(app.multi()).toBe(true);
+    expect(app.selected()).toEqual(['a', 'b']);
     app.selected.set(['b']);
     const toast = vi.spyOn(fixture.debugElement.injector.get(MessageService), 'add');
     const adding = app.add();
@@ -120,8 +123,53 @@ describe('App', () => {
     await loading;
     await fixture.whenStable();
     expect(app.selected()).toEqual([]);
+    expect(app.multi()).toBe(false);
+    const adding = app.add(app.entries()[0]);
+    const add = http.expectOne('/api/downloads');
+    expect(add.request.body.items).toEqual([{ url: 'a', title: 'Result A', thumbnail: '' }]);
+    add.flush({ added: 1, skipped: 0 });
+    await adding;
+    expect(app.tab()).toBe('add');
+    expect(app.queued().has('a')).toBe(true);
     expect(fixture.nativeElement.textContent).toContain('Suchergebnisse für „big buck bunny“');
     expect(fixture.nativeElement.textContent).toContain('Result A');
+  });
+
+  it('plays one preview at a time', async () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockReturnValue();
+    vi.spyOn(HTMLMediaElement.prototype, 'load').mockReturnValue();
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance as any;
+    app.toggle('/api/preview?url=a');
+    app.toggle('/api/preview?url=b');
+    expect(play).toHaveBeenCalledTimes(2);
+    expect(app.previewing()).toBe('/api/preview?url=b');
+    expect(app.audio.src).toContain('/api/preview?url=b');
+    app.toggle('/api/preview?url=b');
+    expect(app.previewing()).toBeNull();
+    expect(app.audio.hasAttribute('src')).toBe(false);
+  });
+
+  it('downloads in the first configured format and offers the others', async () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance as any;
+    http
+      .expectOne('/api/settings')
+      .flush({ formats: ['opus', 'mp4'], quality: '720', autoTags: false });
+    await fixture.whenStable();
+    app.info.set({ type: 'video', url: 'u', title: 'T', thumbnail: '' });
+    expect(app.others().map((m: { label: string }) => m.label)).toEqual(['Als Video (MP4)']);
+    void app.add();
+    expect(http.expectOne('/api/downloads').request.body).toMatchObject({
+      format: 'opus',
+      autoTags: false,
+    });
+    app.others()[0].command();
+    expect(http.expectOne('/api/downloads').request.body).toMatchObject({
+      format: 'mp4',
+      quality: '720',
+    });
   });
 
   it('shows the server error', async () => {
@@ -169,6 +217,27 @@ describe('TagEditor', () => {
     req.flush(null);
     await saving;
     expect(closed).toHaveBeenCalled();
+  });
+});
+
+describe('SettingsPanel', () => {
+  it('reorders formats and takes a refused change back', async () => {
+    await TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    }).compileComponents();
+    const http = TestBed.inject(HttpTestingController);
+    const api = TestBed.inject(Api);
+    const panel = TestBed.createComponent(SettingsPanel).componentInstance as any;
+    panel.move(1, -1);
+    expect(api.settings().formats).toEqual(['m4a', 'mp3', 'opus', 'mp4']);
+    http.expectOne('/api/settings').flush(null);
+    panel.toggle('mp4', false);
+    expect(panel.rows().at(-1)).toMatchObject({ value: 'mp4', active: false });
+    http.expectOne('/api/settings').flush({ error: 'nein' }, { status: 500, statusText: 'x' });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(api.settings().formats).toContain('mp4');
+    expect(panel.error()).toBe('nein');
   });
 });
 

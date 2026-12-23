@@ -1,24 +1,22 @@
 import { Component, DestroyRef, computed, effect, inject, signal } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { FormsModule } from '@angular/forms';
-import { ConfirmationService, MessageService } from '@openng/optimus-ui/api';
+import { ConfirmationService, MenuItem, MessageService } from '@openng/optimus-ui/api';
 import { Button } from '@openng/optimus-ui/button';
 import { Checkbox } from '@openng/optimus-ui/checkbox';
 import { ConfirmDialog } from '@openng/optimus-ui/confirmdialog';
 import { InputText } from '@openng/optimus-ui/inputtext';
 import { Message } from '@openng/optimus-ui/message';
 import { ProgressBar } from '@openng/optimus-ui/progressbar';
-import { Select } from '@openng/optimus-ui/select';
-import { SelectButton } from '@openng/optimus-ui/selectbutton';
+import { SplitButton } from '@openng/optimus-ui/splitbutton';
 import { Skeleton } from '@openng/optimus-ui/skeleton';
 import { Tab, TabList, TabPanel, TabPanels, Tabs } from '@openng/optimus-ui/tabs';
 import { Tag } from '@openng/optimus-ui/tag';
 import { Toast } from '@openng/optimus-ui/toast';
-import { Api, Download, Format, MediaInfo, Status, errorMessage } from './api';
+import { Api, Download, FORMAT_LABELS, Format, MediaInfo, Status, errorMessage } from './api';
 import { bytes, dateTime, duration } from './format';
+import { SettingsPanel } from './settings';
 import { TagEditor } from './tag-editor';
-
-const RESOLUTIONS = [2160, 1440, 1080, 720, 480, 360];
 
 @Component({
   imports: [
@@ -29,8 +27,8 @@ const RESOLUTIONS = [2160, 1440, 1080, 720, 480, 360];
     InputText,
     Message,
     ProgressBar,
-    Select,
-    SelectButton,
+    SettingsPanel,
+    SplitButton,
     Skeleton,
     Tab,
     TabList,
@@ -52,36 +50,39 @@ export class App {
   private readonly messages = inject(MessageService);
 
   // Kept in the URL so that a reload stays on the same tab.
-  protected readonly tab = signal(location.hash === '#downloads' ? 'downloads' : 'add');
+  protected readonly tab = signal(
+    ['downloads', 'settings'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'add',
+  );
   protected readonly url = signal('');
   protected readonly loading = signal(false);
   protected readonly adding = signal(false);
   protected readonly error = signal('');
   protected readonly info = signal<MediaInfo | null>(null);
   protected readonly selected = signal<string[]>([]);
-  protected readonly format = signal<Format>('mp3');
-  protected readonly quality = signal('best');
-  protected readonly autoTags = signal(true);
+  /** Checkboxes and one button for all, instead of a button per row. */
+  protected readonly multi = signal(false);
+  protected readonly queued = signal<ReadonlySet<string>>(new Set());
+  protected readonly addingUrl = signal<string | null>(null);
   protected readonly editing = signal<Download | null>(null);
 
-  protected readonly formats: { label: string; value: Format }[] = [
-    { label: 'MP3', value: 'mp3' },
-    { label: 'M4A', value: 'm4a' },
-    { label: 'Opus', value: 'opus' },
-    { label: 'Video', value: 'mp4' },
-  ];
+  // One shared player, so that starting a preview stops the previous one.
+  private readonly audio = new Audio();
+  protected readonly previewing = signal<string | null>(null);
+  protected readonly buffering = signal(false);
 
-  protected readonly qualities = computed(() => {
-    // Playlists carry no format list, so every limit is offered for them.
-    const max = this.info()?.maxHeight || Infinity;
-    return [
-      { label: 'Beste Qualität', value: 'best' },
-      ...RESOLUTIONS.filter((r) => r <= max).map((r) => ({
-        label: this.info()?.type === 'video' ? `${r}p` : `Bis ${r}p`,
-        value: String(r),
+  /** The download button's format; the others are in its menu. */
+  protected readonly primary = computed(() => this.api.settings().formats[0]);
+  protected readonly others = computed<MenuItem[]>(() =>
+    this.api
+      .settings()
+      .formats.slice(1)
+      .map((f) => ({
+        label: `Als ${FORMAT_LABELS[f]}`,
+        command: () => void this.add(this.menuTarget, f),
       })),
-    ];
-  });
+  );
+  /** The list entry whose format menu is open; none for the video or the selection. */
+  protected menuTarget: MediaInfo | undefined;
 
   protected readonly entries = computed(() => this.info()?.entries ?? []);
   protected readonly allSelected = computed(
@@ -110,7 +111,19 @@ export class App {
   };
 
   constructor() {
-    inject(DestroyRef).onDestroy(this.api.connect());
+    const destroyRef = inject(DestroyRef);
+    destroyRef.onDestroy(this.api.connect());
+    this.api.loadSettings().catch((e) => this.error.set(errorMessage(e)));
+    destroyRef.onDestroy(() => this.stop());
+    this.audio.onplaying = () => this.buffering.set(false);
+    this.audio.onwaiting = () => this.buffering.set(true);
+    this.audio.onended = () => this.stop();
+    this.audio.onerror = () => {
+      if (this.previewing()) {
+        this.error.set('Die Wiedergabe ist fehlgeschlagen.');
+        this.stop();
+      }
+    };
     // Shows running downloads in the browser tab while the page is in the background.
     const title = inject(Title);
     effect(() => title.setTitle((this.pending() ? `(${this.pending()}) ` : '') + 'YT Downloader'));
@@ -118,7 +131,29 @@ export class App {
 
   protected select(tab: string | number | undefined): void {
     this.tab.set(String(tab));
-    history.replaceState(null, '', tab === 'downloads' ? '#downloads' : location.pathname);
+    history.replaceState(null, '', tab === 'add' ? location.pathname : `#${tab}`);
+  }
+
+  protected toggle(src: string): void {
+    if (this.previewing() === src) {
+      this.stop();
+      return;
+    }
+    this.error.set('');
+    this.previewing.set(src);
+    this.buffering.set(true);
+    this.audio.src = src;
+    // Rejections are reported by onerror; stopping early is not an error.
+    this.audio.play()?.catch(() => undefined);
+  }
+
+  private stop(): void {
+    if (!this.previewing()) return;
+    this.previewing.set(null);
+    this.buffering.set(false);
+    this.audio.pause();
+    this.audio.removeAttribute('src');
+    this.audio.load(); // ends the stream on the server
   }
 
   /** Starts the search right away when a link is pasted. */
@@ -126,6 +161,10 @@ export class App {
     if (/^https?:\/\/\S+$/.test(event.clipboardData?.getData('text').trim() ?? '')) {
       setTimeout(() => void this.load()); // after the field has taken the text
     }
+  }
+
+  protected label(format: Format): string {
+    return FORMAT_LABELS[format];
   }
 
   protected percent(progress: number): string {
@@ -142,8 +181,8 @@ export class App {
       const info = await (/^https?:\/\//i.test(url) ? this.api.info(url) : this.api.search(url));
       this.info.set(info);
       // A playlist is usually wanted as a whole, search results are not.
+      this.multi.set(info.type === 'playlist');
       this.selected.set(info.type === 'playlist' ? (info.entries ?? []).map((e) => e.url) : []);
-      if (!this.qualities().some((q) => q.value === this.quality())) this.quality.set('best');
     } catch (e) {
       this.error.set(errorMessage(e));
     } finally {
@@ -151,23 +190,33 @@ export class App {
     }
   }
 
-  protected async add(): Promise<void> {
+  /** Queues one list entry, or without an argument the video or the selection. */
+  protected async add(entry?: MediaInfo, format = this.primary()): Promise<void> {
     const info = this.info();
     if (!info) return;
     const chosen = new Set(this.selected());
-    const items = info.type === 'video' ? [info] : this.entries().filter((e) => chosen.has(e.url));
-    this.adding.set(true);
+    const items =
+      entry || info.type === 'video'
+        ? [entry ?? info]
+        : this.entries().filter((e) => chosen.has(e.url));
+    if (entry) this.addingUrl.set(entry.url);
+    else this.adding.set(true);
     this.error.set('');
     try {
       const { added, skipped } = await this.api.add({
-        format: this.format(),
-        quality: this.quality(),
-        autoTags: this.autoTags(),
+        format,
+        quality: this.api.settings().quality,
+        autoTags: this.api.settings().autoTags,
         items: items.map(({ url, title, thumbnail }) => ({ url, title, thumbnail })),
       });
-      this.reset();
-      this.url.set('');
-      this.select('downloads');
+      if (entry) {
+        // Stay on the list, so that more entries can follow.
+        this.queued.update((q) => new Set(q).add(entry.url));
+      } else {
+        this.reset();
+        this.url.set('');
+        this.select('downloads');
+      }
       this.messages.add({
         severity: added ? 'success' : 'info',
         summary: added === 1 ? '1 Download hinzugefügt' : `${added} Downloads hinzugefügt`,
@@ -178,6 +227,7 @@ export class App {
       this.error.set(errorMessage(e));
     } finally {
       this.adding.set(false);
+      this.addingUrl.set(null);
     }
   }
 
@@ -221,6 +271,8 @@ export class App {
   }
 
   private reset(): void {
+    this.queued.set(new Set());
+    this.stop();
     this.info.set(null);
     this.error.set('');
   }

@@ -20,6 +20,9 @@
           />
         }
       </p-tab>
+      <p-tab value="settings" aria-label="Einstellungen">
+        <i class="pi pi-cog" aria-hidden="true"></i> <span class="wide">Einstellungen</span>
+      </p-tab>
     </p-tablist>
 
     <div aria-live="polite">
@@ -111,36 +114,91 @@
                 }
               </div>
 
+              @if (i.type !== 'search' || entries().length) {
+                <div class="options">
+                  @if (i.type !== 'video') {
+                    <span class="check">
+                      <p-checkbox
+                        inputId="multi"
+                        name="multi"
+                        [binary]="true"
+                        [ngModel]="multi()"
+                        (ngModelChange)="multi.set($event)"
+                      />
+                      <label for="multi">Mehrere auswählen</label>
+                    </span>
+                  }
+                  @if (i.type === 'video' || multi()) {
+                    @let what = i.type === 'video' ? '' : selected().length + ' ';
+                    @if (others().length) {
+                      <p-splitbutton
+                        icon="pi pi-download"
+                        [label]="what + 'als ' + label(primary()) + ' herunterladen'"
+                        [model]="others()"
+                        appendTo="body"
+                        expandAriaLabel="Anderes Format wählen"
+                        [disabled]="adding() || (i.type !== 'video' && !selected().length)"
+                        (onClick)="add()"
+                        (onDropdownClick)="menuTarget = undefined"
+                      />
+                    } @else {
+                      <p-button
+                        icon="pi pi-download"
+                        [label]="what + 'als ' + label(primary()) + ' herunterladen'"
+                        [loading]="adding()"
+                        [disabled]="i.type !== 'video' && !selected().length"
+                        (onClick)="add()"
+                      />
+                    }
+                  }
+                  @if (i.type === 'video') {
+                    @let src = api.previewUrl(i.url);
+                    <p-button
+                      [icon]="previewing() === src ? 'pi pi-stop' : 'pi pi-play'"
+                      [label]="previewing() === src ? 'Stoppen' : 'Vorhören'"
+                      severity="secondary"
+                      [outlined]="true"
+                      [loading]="buffering() && previewing() === src"
+                      (onClick)="toggle(src)"
+                    />
+                  }
+                </div>
+              }
+
               @if (entries().length) {
                 @if (i.truncated) {
                   <p-message severity="warn"
                     >Es werden nur die ersten {{ entries().length }} Videos angezeigt.</p-message
                   >
                 }
-                <div class="entry all">
-                  <p-checkbox
-                    inputId="all"
-                    name="all"
-                    [binary]="true"
-                    [ngModel]="allSelected()"
-                    (ngModelChange)="toggleAll($event)"
-                  />
-                  <label for="all">Alle auswählen</label>
-                </div>
+                @if (multi()) {
+                  <div class="entry all">
+                    <p-checkbox
+                      inputId="all"
+                      name="all"
+                      [binary]="true"
+                      [ngModel]="allSelected()"
+                      (ngModelChange)="toggleAll($event)"
+                    />
+                    <label for="all">Alle auswählen</label>
+                  </div>
+                }
                 <ul class="entries">
                   @for (e of entries(); track $index) {
                     <li class="entry">
-                      <p-checkbox
-                        [inputId]="'e' + $index"
-                        name="entries"
-                        [value]="e.url"
-                        [ngModel]="selected()"
-                        (ngModelChange)="selected.set($event)"
-                      />
+                      @if (multi()) {
+                        <p-checkbox
+                          [inputId]="'e' + $index"
+                          name="entries"
+                          [value]="e.url"
+                          [ngModel]="selected()"
+                          (ngModelChange)="selected.set($event)"
+                        />
+                      }
                       @if (e.thumbnail) {
                         <img [src]="e.thumbnail" alt="" loading="lazy" />
                       }
-                      <label [for]="'e' + $index">
+                      <label [attr.for]="multi() ? 'e' + $index : null">
                         {{ e.title }}
                         @if (e.uploader) {
                           <small class="muted">{{ e.uploader }}</small>
@@ -149,53 +207,56 @@
                       @if (e.duration) {
                         <span class="muted">{{ duration(e.duration) }}</span>
                       }
+                      @let src = api.previewUrl(e.url);
+                      <p-button
+                        [icon]="previewing() === src ? 'pi pi-stop' : 'pi pi-play'"
+                        [text]="true"
+                        severity="secondary"
+                        [loading]="buffering() && previewing() === src"
+                        [ariaLabel]="previewing() === src ? 'Stoppen' : 'Vorhören'"
+                        [title]="previewing() === src ? 'Stoppen' : 'Vorhören'"
+                        (onClick)="toggle(src)"
+                      />
+                      @if (!multi()) {
+                        @if (queued().has(e.url)) {
+                          <p-button
+                            icon="pi pi-check"
+                            [text]="true"
+                            [disabled]="true"
+                            ariaLabel="Hinzugefügt"
+                            title="Hinzugefügt"
+                          />
+                        } @else if (others().length) {
+                          <p-splitbutton
+                            icon="pi pi-download"
+                            [label]="label(primary())"
+                            size="small"
+                            [outlined]="true"
+                            [model]="others()"
+                            appendTo="body"
+                            expandAriaLabel="Anderes Format wählen"
+                            [buttonProps]="{
+                              ariaLabel: e.title + ' als ' + label(primary()) + ' herunterladen',
+                            }"
+                            [disabled]="addingUrl() === e.url"
+                            (onClick)="add(e)"
+                            (onDropdownClick)="menuTarget = e"
+                          />
+                        } @else {
+                          <p-button
+                            icon="pi pi-download"
+                            [label]="label(primary())"
+                            size="small"
+                            [outlined]="true"
+                            [loading]="addingUrl() === e.url"
+                            [ariaLabel]="e.title + ' als ' + label(primary()) + ' herunterladen'"
+                            (onClick)="add(e)"
+                          />
+                        }
+                      }
                     </li>
                   }
                 </ul>
-              }
-
-              @if (i.type !== 'search' || entries().length) {
-                <div class="options">
-                  <p-selectbutton
-                    aria-label="Format"
-                    [options]="formats"
-                    optionLabel="label"
-                    optionValue="value"
-                    [allowEmpty]="false"
-                    [ngModel]="format()"
-                    (ngModelChange)="format.set($event)"
-                  />
-                  @if (format() === 'mp4') {
-                    <p-select
-                      ariaLabel="Qualität"
-                      [options]="qualities()"
-                      optionLabel="label"
-                      optionValue="value"
-                      [ngModel]="quality()"
-                      (ngModelChange)="quality.set($event)"
-                    />
-                  } @else {
-                    <span class="check">
-                      <p-checkbox
-                        inputId="autoTags"
-                        name="autoTags"
-                        [binary]="true"
-                        [ngModel]="autoTags()"
-                        (ngModelChange)="autoTags.set($event)"
-                      />
-                      <label for="autoTags">Metadaten online suchen</label>
-                    </span>
-                  }
-                  <p-button
-                    icon="pi pi-download"
-                    [label]="
-                      i.type === 'video' ? 'Herunterladen' : selected().length + ' herunterladen'
-                    "
-                    [loading]="adding()"
-                    [disabled]="i.type !== 'video' && !selected().length"
-                    (onClick)="add()"
-                  />
-                </div>
               }
             </section>
           }
@@ -279,6 +340,16 @@
               <div class="actions">
                 @switch (d.status) {
                   @case ('completed') {
+                    @let src = api.fileUrl(d.id);
+                    <p-button
+                      [icon]="previewing() === src ? 'pi pi-stop' : 'pi pi-play'"
+                      [text]="true"
+                      severity="secondary"
+                      [loading]="buffering() && previewing() === src"
+                      [ariaLabel]="previewing() === src ? 'Stoppen' : 'Anhören'"
+                      [title]="previewing() === src ? 'Stoppen' : 'Anhören'"
+                      (onClick)="toggle(src)"
+                    />
                     @if (d.format !== 'mp4') {
                       <p-button
                         icon="pi pi-pencil"
@@ -350,6 +421,9 @@
             </li>
           }
         </ul>
+      </p-tabpanel>
+      <p-tabpanel value="settings">
+        <app-settings />
       </p-tabpanel>
     </p-tabpanels>
   </p-tabs>

@@ -3,11 +3,13 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -196,6 +198,52 @@ func (y *YtDlp) Info(ctx context.Context, rawURL string) (Info, error) {
 	return parseInfo(stdout.Bytes())
 }
 
+// Preview streams the audio of a video. start is called with the content type
+// once the first data has arrived; an error before that means nothing was sent.
+func (y *YtDlp) Preview(ctx context.Context, rawURL string, start func(contentType string) io.Writer) error {
+	dir, err := os.MkdirTemp(y.cfg.TempDir, "preview-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	args, err := y.baseArgs(dir)
+	if err != nil {
+		return err
+	}
+	// The rate limit is a few times real time, so that a preview nobody
+	// listens to does not pull the whole file at full speed.
+	args = append(args, "--quiet", "--no-warnings", "--limit-rate", "96K", "-f", "ba[ext=m4a]/ba/b", "-o", "-", "--", rawURL)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := y.command(ctx, args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	head := make([]byte, 512)
+	n, _ := io.ReadFull(stdout, head)
+	if n == 0 {
+		err := cmp.Or(cmd.Wait(), errors.New("keine Daten")) // also completes stderr
+		return ytdlpError(stderr.String(), err)
+	}
+	contentType := http.DetectContentType(head[:n])
+	if contentType == "application/octet-stream" {
+		contentType = "audio/mp4"
+	}
+	out := start(contentType)
+	if _, err := out.Write(head[:n]); err == nil {
+		_, err = io.Copy(out, stdout)
+	}
+	cancel() // the listener stopped or the stream is complete
+	cmd.Wait()
+	return nil
+}
+
 // Search looks for videos on YouTube. The query cannot be taken for an option
 // or another extractor, because it follows "--" and the "ytsearch" prefix.
 func (y *YtDlp) Search(ctx context.Context, query string) (Info, error) {
@@ -204,6 +252,10 @@ func (y *YtDlp) Search(ctx context.Context, query string) (Info, error) {
 		return Info{}, err
 	}
 	info.Type, info.Title, info.URL, info.Truncated = "search", query, "", false
+	// The search also finds channels and playlists; only videos can be queued.
+	info.Entries = slices.DeleteFunc(info.Entries, func(e Info) bool {
+		return !strings.Contains(e.URL, "/watch?") && !strings.Contains(e.URL, "/shorts/")
+	})
 	return info, nil
 }
 
