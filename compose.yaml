@@ -1,0 +1,27 @@
+services:
+  yt-downloader:
+    build:
+      context: .
+      args:
+        YTDLP_VERSION: ${YTDLP_VERSION:-}
+    image: yt-downloader
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${BIND_ADDRESS:-0.0.0.0}:${PORT:-8080}:8080"
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-Europe/Vienna}
+      MAX_CONCURRENT: ${MAX_CONCURRENT:-2}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-youtube.com,youtu.be,youtube-nocookie.com}
+      AUTH_USER: ${AUTH_USER:-}
+      AUTH_PASSWORD: ${AUTH_PASSWORD:-}
+    volumes:
+      - ${DOWNLOADS_PATH:-./data/downloads}:/downloads
+      - ${CONFIG_PATH:-./data/config}:/config
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    # Needed only by the entrypoint and init; the app itself runs as PUID:PGID.
+    cap_add: [CHOWN, DAC_OVERRIDE, SETUID, SETGID, KILL]

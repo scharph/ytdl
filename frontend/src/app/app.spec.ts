@@ -1,0 +1,101 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
+import { Api, Download } from './api';
+import { App } from './app';
+import { bytes, duration } from './format';
+
+const job = (over: Partial<Download>): Download => ({
+  id: '1',
+  url: 'u',
+  title: 'Clip',
+  thumbnail: '',
+  uploader: '',
+  duration: 1,
+  format: 'mp4',
+  quality: 'best',
+  status: 'completed',
+  progress: 100,
+  speed: 0,
+  eta: 0,
+  ...over,
+});
+
+describe('App', () => {
+  let http: HttpTestingController;
+
+  beforeEach(async () => {
+    vi.stubGlobal(
+      'EventSource',
+      class {
+        close() {}
+      },
+    );
+    vi.stubGlobal('matchMedia', () => ({
+      matches: false,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    await TestBed.configureTestingModule({
+      imports: [App],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    }).compileComponents();
+    http = TestBed.inject(HttpTestingController);
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('shows the save link only for completed downloads', async () => {
+    const fixture = TestBed.createComponent(App);
+    TestBed.inject(Api).downloads.set([
+      job({}),
+      job({ id: '2', status: 'failed', error: 'Kaputt' }),
+    ]);
+    await fixture.whenStable();
+    const el: HTMLElement = fixture.nativeElement;
+    expect([...el.querySelectorAll('a.save')].map((a) => a.getAttribute('href'))).toEqual([
+      '/api/downloads/1/file',
+    ]);
+    expect(el.textContent).toContain('Kaputt');
+  });
+
+  it('queues only the selected playlist entries', async () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance as any;
+    app.url.set('https://youtube.com/playlist?list=x');
+    const loading = app.load();
+    const entry = (url: string) => ({ url, title: url, thumbnail: '' });
+    http
+      .expectOne('/api/info')
+      .flush({ type: 'playlist', title: 'P', entries: [entry('a'), entry('b')] });
+    await loading;
+    app.selected.set(['b']);
+    const adding = app.add();
+    const req = http.expectOne('/api/downloads');
+    expect(req.request.body).toEqual({ format: 'mp4', quality: 'best', items: [entry('b')] });
+    req.flush({ added: 1, skipped: 0 });
+    await adding;
+    expect(app.info()).toBeNull();
+  });
+
+  it('shows the server error', async () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance as any;
+    app.url.set('https://example.com');
+    const loading = app.load();
+    http
+      .expectOne('/api/info')
+      .flush({ error: 'nicht erlaubt' }, { status: 400, statusText: 'Bad Request' });
+    await loading;
+    await fixture.whenStable();
+    expect(fixture.nativeElement.textContent).toContain('nicht erlaubt');
+  });
+});
+
+describe('format', () => {
+  it('formats durations and sizes', () => {
+    expect(duration(3725)).toBe('1:02:05');
+    expect(duration(59.6)).toBe('1:00');
+    expect(bytes(1_500_000)).toBe('1,5 MB');
+  });
+});

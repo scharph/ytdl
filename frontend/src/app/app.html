@@ -1,0 +1,238 @@
+<main>
+  <header>
+    <h1>YT Downloader</h1>
+    @if (!api.connected()) {
+      <p-tag severity="warn" value="Verbindung unterbrochen" />
+    }
+  </header>
+
+  <form (ngSubmit)="load()">
+    <label for="url">Link zu Video, Playlist oder Kanal</label>
+    <div class="row">
+      <input
+        pInputText
+        id="url"
+        name="url"
+        type="url"
+        autocomplete="off"
+        placeholder="https://www.youtube.com/watch?v=…"
+        [ngModel]="url()"
+        (ngModelChange)="url.set($event)"
+      />
+      <p-button
+        type="submit"
+        label="Suchen"
+        icon="pi pi-search"
+        [loading]="loading()"
+        [disabled]="!url().trim()"
+      />
+    </div>
+  </form>
+
+  <div aria-live="polite">
+    @if (error()) {
+      <p-message severity="error">{{ error() }}</p-message>
+    }
+    @if (notice()) {
+      <p-message severity="info">{{ notice() }}</p-message>
+    }
+  </div>
+
+  @if (info(); as i) {
+    <section class="preview" aria-label="Gefundenes Medium">
+      <div class="media">
+        @if (i.thumbnail) {
+          <img [src]="i.thumbnail" alt="" />
+        }
+        <div class="text">
+          <h2>{{ i.title }}</h2>
+          <p class="muted">
+            {{ i.uploader }}
+            @if (i.type === 'playlist') {
+              · {{ entries().length }} Videos
+            } @else if (i.duration) {
+              · {{ duration(i.duration) }}
+            }
+          </p>
+        </div>
+      </div>
+
+      @if (i.type === 'playlist') {
+        @if (i.truncated) {
+          <p-message severity="warn"
+            >Es werden nur die ersten {{ entries().length }} Videos angezeigt.</p-message
+          >
+        }
+        <div class="entry all">
+          <p-checkbox
+            inputId="all"
+            name="all"
+            [binary]="true"
+            [ngModel]="allSelected()"
+            (ngModelChange)="toggleAll($event)"
+          />
+          <label for="all">Alle auswählen</label>
+        </div>
+        <ul class="entries">
+          @for (e of entries(); track $index) {
+            <li class="entry">
+              <p-checkbox
+                [inputId]="'e' + $index"
+                name="entries"
+                [value]="e.url"
+                [ngModel]="selected()"
+                (ngModelChange)="selected.set($event)"
+              />
+              <label [for]="'e' + $index">{{ e.title }}</label>
+              @if (e.duration) {
+                <span class="muted">{{ duration(e.duration) }}</span>
+              }
+            </li>
+          }
+        </ul>
+      }
+
+      <div class="options">
+        <p-selectbutton
+          aria-label="Format"
+          [options]="formats"
+          optionLabel="label"
+          optionValue="value"
+          [allowEmpty]="false"
+          [ngModel]="format()"
+          (ngModelChange)="format.set($event)"
+        />
+        @if (format() === 'mp4') {
+          <p-select
+            ariaLabel="Qualität"
+            [options]="qualities()"
+            optionLabel="label"
+            optionValue="value"
+            [ngModel]="quality()"
+            (ngModelChange)="quality.set($event)"
+          />
+        }
+        <p-button
+          icon="pi pi-download"
+          [label]="i.type === 'playlist' ? selected().length + ' herunterladen' : 'Herunterladen'"
+          [loading]="adding()"
+          [disabled]="i.type === 'playlist' && !selected().length"
+          (onClick)="add()"
+        />
+      </div>
+    </section>
+  }
+
+  <section aria-labelledby="downloads">
+    <div class="heading">
+      <h2 id="downloads">Downloads</h2>
+      @if (finished().length) {
+        <p-button
+          label="Liste aufräumen"
+          [text]="true"
+          size="small"
+          severity="secondary"
+          (onClick)="clearFinished()"
+        />
+      }
+    </div>
+
+    <ul class="downloads">
+      @for (d of api.downloads(); track d.id) {
+        <li>
+          @if (d.thumbnail) {
+            <img [src]="d.thumbnail" alt="" loading="lazy" />
+          } @else {
+            <span class="placeholder"></span>
+          }
+          <div class="text">
+            <strong>{{ d.title }}</strong>
+            <p class="muted">
+              <p-tag [severity]="status[d.status].severity" [value]="status[d.status].label" />
+              <span
+                >{{ d.format.toUpperCase()
+                }}{{
+                  d.format === 'mp4' && d.quality !== 'best' ? ' ' + d.quality + 'p' : ''
+                }}</span
+              >
+              @if (d.size) {
+                <span>{{ bytes(d.size) }}</span>
+              }
+              @if (d.status === 'downloading' && d.speed) {
+                <span>{{ bytes(d.speed) }}/s</span>
+                <span>noch {{ duration(d.eta) }}</span>
+              }
+            </p>
+            @if (d.status === 'downloading') {
+              <p-progressbar
+                [value]="d.progress"
+                [showValue]="false"
+                [attr.aria-label]="'Fortschritt ' + d.title"
+              />
+            } @else if (d.status === 'processing') {
+              <p-progressbar mode="indeterminate" [attr.aria-label]="'Verarbeitung ' + d.title" />
+            }
+            @if (d.error) {
+              <p class="error">{{ d.error }}</p>
+            }
+          </div>
+          <div class="actions">
+            @switch (d.status) {
+              @case ('completed') {
+                <a
+                  class="save"
+                  [href]="api.fileUrl(d.id)"
+                  download
+                  [attr.aria-label]="d.title + ' speichern'"
+                  title="Auf dieses Gerät speichern"
+                >
+                  <i class="pi pi-download"></i>
+                </a>
+              }
+              @case ('failed') {
+                <p-button
+                  icon="pi pi-refresh"
+                  [text]="true"
+                  ariaLabel="Erneut versuchen"
+                  title="Erneut versuchen"
+                  (onClick)="run(api.retry(d.id))"
+                />
+              }
+              @case ('canceled') {
+                <p-button
+                  icon="pi pi-refresh"
+                  [text]="true"
+                  ariaLabel="Erneut versuchen"
+                  title="Erneut versuchen"
+                  (onClick)="run(api.retry(d.id))"
+                />
+              }
+            }
+            @if (d.status === 'queued' || d.status === 'downloading' || d.status === 'processing') {
+              <p-button
+                icon="pi pi-times"
+                [text]="true"
+                severity="secondary"
+                ariaLabel="Abbrechen"
+                title="Abbrechen"
+                (onClick)="run(api.cancel(d.id))"
+              />
+            } @else {
+              <p-button
+                icon="pi pi-trash"
+                [text]="true"
+                severity="secondary"
+                ariaLabel="Löschen"
+                title="Löschen"
+                (onClick)="remove(d)"
+              />
+            }
+          </div>
+        </li>
+      } @empty {
+        <li class="empty muted">Noch keine Downloads. Füge oben einen Link ein.</li>
+      }
+    </ul>
+  </section>
+</main>
+<p-confirmdialog [style]="{ width: 'min(28rem, calc(100vw - 2rem))' }" />

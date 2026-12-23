@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.angular/
+/data/
+.env
+.DS_Store
+.idea/
+/backend/yt-downloader
