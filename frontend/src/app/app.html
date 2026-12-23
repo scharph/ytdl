@@ -358,10 +358,64 @@
       </p-tabpanel>
       <p-tabpanel value="downloads">
         @if (api.downloads().length) {
-          <div class="heading">
-            <p class="muted">
-              {{ api.downloads().length }}
-              {{ api.downloads().length === 1 ? 'Eintrag' : 'Einträge' }}
+          <div class="toolbar">
+            <span class="field">
+              <input
+                #filter
+                pInputText
+                id="filter"
+                name="filter"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                aria-label="Downloads durchsuchen"
+                placeholder="Titel, Künstler oder Album"
+                [ngModel]="query()"
+                (ngModelChange)="narrow(query, $event)"
+              />
+              @if (query()) {
+                <button
+                  type="button"
+                  class="clear"
+                  aria-label="Suche leeren"
+                  title="Leeren"
+                  (click)="narrow(query, ''); filter.focus()"
+                >
+                  <i class="pi pi-times" aria-hidden="true"></i>
+                </button>
+              }
+            </span>
+            <p-selectbutton
+              aria-label="Status"
+              [options]="groups()"
+              optionLabel="label"
+              optionValue="value"
+              [allowEmpty]="false"
+              [ngModel]="group()"
+              (ngModelChange)="narrow(group, $event)"
+            />
+            <p-select
+              ariaLabel="Sortierung"
+              [options]="orders"
+              optionLabel="label"
+              optionValue="value"
+              [ngModel]="order()"
+              (ngModelChange)="narrow(order, $event)"
+            />
+            <p-button
+              [icon]="compact() ? 'pi pi-th-large' : 'pi pi-bars'"
+              [text]="true"
+              severity="secondary"
+              [ariaLabel]="compact() ? 'Große Ansicht' : 'Kompakte Ansicht'"
+              [title]="compact() ? 'Große Ansicht' : 'Kompakte Ansicht'"
+              (onClick)="setCompact(!compact())"
+            />
+            <p class="muted count" aria-live="polite">
+              @if (filtered().length === api.downloads().length) {
+                {{ filtered().length }} {{ filtered().length === 1 ? 'Eintrag' : 'Einträge' }}
+              } @else {
+                {{ filtered().length }} von {{ api.downloads().length }}
+              }
             </p>
             @if (finished().length) {
               <p-button
@@ -376,8 +430,8 @@
           </div>
         }
 
-        <ul class="downloads">
-          @for (d of api.downloads(); track d.id) {
+        <ul class="downloads" [class.compact]="compact()">
+          @for (d of shown(); track d.id) {
             <li>
               @if (d.thumbnail) {
                 <img [src]="d.thumbnail" alt="" loading="lazy" />
@@ -507,11 +561,35 @@
               </div>
             </li>
           } @empty {
-            <li class="empty">
-              <i class="pi pi-inbox" aria-hidden="true"></i>
-              <strong>Noch keine Downloads</strong>
-              <span class="muted">Füge einen Link hinzu, dann erscheint er hier.</span>
-              <p-button label="Link hinzufügen" icon="pi pi-plus" (onClick)="select('add')" />
+            @if (api.downloads().length) {
+              <li class="empty">
+                <i class="pi pi-filter-slash" aria-hidden="true"></i>
+                <strong>Nichts gefunden</strong>
+                <span class="muted">Kein Eintrag passt zu Suche und Filter.</span>
+                <p-button
+                  label="Filter zurücksetzen"
+                  icon="pi pi-times"
+                  severity="secondary"
+                  (onClick)="narrow(query, ''); narrow(group, 'all')"
+                />
+              </li>
+            } @else {
+              <li class="empty">
+                <i class="pi pi-inbox" aria-hidden="true"></i>
+                <strong>Noch keine Downloads</strong>
+                <span class="muted">Füge einen Link hinzu, dann erscheint er hier.</span>
+                <p-button label="Link hinzufügen" icon="pi pi-plus" (onClick)="select('add')" />
+              </li>
+            }
+          }
+          <!-- A new element for every step, so that it is observed afresh. -->
+          @for (step of filtered().length > limit() ? [limit()] : []; track step) {
+            <li class="more" (appSeen)="more()">
+              <p-button
+                [label]="'Weitere anzeigen (' + (filtered().length - limit()) + ')'"
+                [text]="true"
+                (onClick)="more()"
+              />
             </li>
           }
         </ul>

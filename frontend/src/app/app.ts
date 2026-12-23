@@ -1,4 +1,12 @@
-import { Component, DestroyRef, computed, effect, inject, signal } from '@angular/core';
+import {
+  Component,
+  DestroyRef,
+  WritableSignal,
+  computed,
+  effect,
+  inject,
+  signal,
+} from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { FormsModule } from '@angular/forms';
 import { ConfirmationService, MenuItem, MessageService } from '@openng/optimus-ui/api';
@@ -8,6 +16,8 @@ import { ConfirmDialog } from '@openng/optimus-ui/confirmdialog';
 import { InputText } from '@openng/optimus-ui/inputtext';
 import { Message } from '@openng/optimus-ui/message';
 import { ProgressBar } from '@openng/optimus-ui/progressbar';
+import { Select } from '@openng/optimus-ui/select';
+import { SelectButton } from '@openng/optimus-ui/selectbutton';
 import { SplitButton } from '@openng/optimus-ui/splitbutton';
 import { Skeleton } from '@openng/optimus-ui/skeleton';
 import { Tab, TabList, TabPanel, TabPanels, Tabs } from '@openng/optimus-ui/tabs';
@@ -15,6 +25,7 @@ import { Tag } from '@openng/optimus-ui/tag';
 import { Toast } from '@openng/optimus-ui/toast';
 import { Api, Download, FORMAT_LABELS, Format, MediaInfo, Status, errorMessage } from './api';
 import { bytes, dateTime, duration } from './format';
+import { Seen } from './seen';
 import { SettingsPanel } from './settings';
 import { TagEditor } from './tag-editor';
 
@@ -32,6 +43,19 @@ export function videoId(url: string): string {
     return url;
   }
 }
+
+type Group = 'all' | 'active' | 'done' | 'failed';
+type Order = 'new' | 'old' | 'title';
+
+const GROUPS: Record<Group, (s: Status) => boolean> = {
+  all: () => true,
+  active: (s) => s === 'queued' || s === 'downloading' || s === 'processing',
+  done: (s) => s === 'completed',
+  failed: (s) => s === 'failed' || s === 'canceled',
+};
+
+/** Rows added to the page at a time. */
+const PAGE = 50;
 
 interface Playing {
   title: string;
@@ -56,6 +80,9 @@ interface Playing {
     TabPanel,
     TabPanels,
     Tabs,
+    Seen,
+    Select,
+    SelectButton,
     Tag,
     TagEditor,
     Toast,
@@ -98,7 +125,7 @@ export class App {
   protected readonly paused = signal(false);
   /** The finished downloads before and after the one that is playing. */
   protected readonly neighbours = computed(() => {
-    const list = this.api.downloads().filter((d) => d.status === 'completed');
+    const list = this.filtered().filter((d) => d.status === 'completed');
     const at = list.findIndex((d) => this.api.fileUrl(d.id) === this.previewing());
     return at < 0 ? {} : { previous: list[at - 1], next: list[at + 1] };
   });
@@ -135,6 +162,51 @@ export class App {
   protected readonly finished = computed(() =>
     this.api.downloads().filter((d) => ['completed', 'failed', 'canceled'].includes(d.status)),
   );
+
+  // The downloads list: what is shown of it, and in which order.
+  protected readonly query = signal('');
+  protected readonly group = signal<Group>('all');
+  protected readonly order = signal<Order>('new');
+  protected readonly compact = signal(localStorage.getItem('compact') === '1');
+  /** Rows in the page. A long list is drawn in steps, as the reader scrolls. */
+  protected readonly limit = signal(PAGE);
+  protected readonly orders: { label: string; value: Order }[] = [
+    { label: 'Neueste zuerst', value: 'new' },
+    { label: 'Älteste zuerst', value: 'old' },
+    { label: 'Titel A–Z', value: 'title' },
+  ];
+  protected readonly groups = computed(() => {
+    const count = (g: Group) => this.api.downloads().filter((d) => GROUPS[g](d.status)).length;
+    return (
+      [
+        ['all', 'Alle'],
+        ['active', 'Aktiv'],
+        ['done', 'Fertig'],
+        ['failed', 'Fehler'],
+      ] as const
+    ).map(([value, label]) => ({ value, label: `${label} ${count(value)}` }));
+  });
+  protected readonly filtered = computed(() => {
+    const words = this.query().toLowerCase().split(/\s+/).filter(Boolean);
+    const list = this.api.downloads().filter((d) => {
+      if (!GROUPS[this.group()](d.status)) return false;
+      if (!words.length) return true;
+      const text = [d.title, d.uploader, d.tags?.title, d.tags?.artist, d.tags?.album]
+        .join(' ')
+        .toLowerCase();
+      return words.every((w) => text.includes(w));
+    });
+    const date = (d: Download) => d.finishedAt ?? d.createdAt ?? '';
+    switch (this.order()) {
+      case 'title':
+        return list.sort((a, b) => a.title.localeCompare(b.title, 'de'));
+      case 'old':
+        return list.sort((a, b) => date(a).localeCompare(date(b)));
+      default:
+        return list.sort((a, b) => date(b).localeCompare(date(a)));
+    }
+  });
+  protected readonly shown = computed(() => this.filtered().slice(0, this.limit()));
 
   protected readonly pending = computed(() => this.api.downloads().length - this.finished().length);
 
@@ -361,6 +433,21 @@ export class App {
         void this.run(this.api.remove(d.id, true));
       },
     });
+  }
+
+  /** Changes search, filter or order and starts again at the top of the list. */
+  protected narrow<T>(what: WritableSignal<T>, value: T): void {
+    what.set(value);
+    this.limit.set(PAGE);
+  }
+
+  protected more(): void {
+    this.limit.update((n) => n + PAGE);
+  }
+
+  protected setCompact(on: boolean): void {
+    this.compact.set(on);
+    localStorage.setItem('compact', on ? '1' : '0');
   }
 
   protected tagSummary(d: Download): string {

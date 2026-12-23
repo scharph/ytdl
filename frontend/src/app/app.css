@@ -1,9 +1,58 @@
+/* Title, player and tabs stay in place; only the open tab scrolls. */
+:host {
+  display: block;
+  height: 100dvh;
+}
 main {
+  box-sizing: border-box;
   max-width: 80rem;
+  height: 100%;
   margin: 0 auto;
-  padding: 2rem 1rem 4rem;
+  padding: 1rem 1rem 0;
   display: grid;
-  gap: 1.5rem;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 1rem;
+}
+p-tabs {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+p-tabpanels {
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+p-tabpanel:not([hidden]) {
+  display: block;
+  box-sizing: border-box;
+  height: 100%;
+  padding: 1.25rem 0 4rem;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.toolbar {
+  position: sticky;
+  top: -1.25rem; /* the panel's padding */
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin-top: -1.25rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--p-content-border-color);
+  background: var(--p-content-background);
+}
+.toolbar .field {
+  flex: 1 1 8rem;
+  max-width: 20rem;
+}
+.toolbar .count {
+  margin-left: auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 main > *,
 .text {
@@ -194,7 +243,32 @@ form {
   align-items: center;
   gap: 1.5rem;
   padding: 1.25rem 0;
-  border-top: 1px solid var(--p-content-border-color);
+  border-bottom: 1px solid var(--p-content-border-color);
+  /* Rows outside the window are neither laid out nor painted. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 9rem;
+}
+.downloads li.more {
+  justify-content: center;
+  border-bottom: 0;
+}
+.downloads.compact li {
+  gap: 1rem;
+  padding: 0.5rem 0;
+  contain-intrinsic-size: auto 4.5rem;
+}
+.downloads.compact img,
+.downloads.compact .placeholder {
+  width: 5rem;
+}
+.downloads.compact .text {
+  gap: 0.125rem;
+}
+.downloads.compact strong {
+  overflow: hidden;
+  font-size: 1rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .downloads .text {
   flex: 1;
@@ -277,7 +351,7 @@ p-tabs > [aria-live]:not(:empty) {
   flex-direction: column;
   gap: 0.75rem;
   padding: 4rem 1rem;
-  border-top: 0;
+  border-bottom: 0;
   text-align: center;
 }
 .empty i {
@@ -313,6 +387,17 @@ p-tabs > [aria-live]:not(:empty) {
 @media (max-width: 48rem) {
   header {
     flex-wrap: wrap;
+  }
+  /* Too tall to keep in view on a phone; title and tabs still stay. */
+  .toolbar {
+    position: static;
+  }
+  .toolbar .field {
+    flex-basis: 100%;
+    max-width: none;
+  }
+  .downloads.compact li {
+    gap: 0.75rem;
   }
   .player {
     flex: 1 1 100%;

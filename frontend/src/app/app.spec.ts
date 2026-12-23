@@ -217,6 +217,45 @@ describe('App', () => {
     expect(document.activeElement?.id).toBe('url');
   });
 
+  it('searches, filters, sorts and draws a long list in steps', async () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance as any;
+    const jobs = Array.from({ length: 120 }, (_, i) => ({
+      id: `${i}`,
+      url: `https://youtu.be/${i}`,
+      title: `Song ${String(i).padStart(3, '0')}`,
+      status: i % 10 === 0 ? 'failed' : 'completed',
+      format: 'mp3',
+      createdAt: new Date(2026, 0, 1, 0, i).toISOString(),
+      tags: i === 7 ? { artist: 'Queen', title: 'x', album: 'Opera' } : undefined,
+    }));
+    TestBed.inject(Api).downloads.set(jobs as any);
+    expect(app.shown().length).toBe(50);
+    expect(app.shown()[0].id).toBe('119'); // newest first
+    app.more();
+    expect(app.shown().length).toBe(100);
+    app.narrow(app.group, 'failed');
+    expect(app.limit()).toBe(50);
+    expect(app.filtered().length).toBe(12);
+    expect(app.groups().map((g: { label: string }) => g.label)).toEqual([
+      'Alle 120',
+      'Aktiv 0',
+      'Fertig 108',
+      'Fehler 12',
+    ]);
+    app.narrow(app.group, 'all');
+    app.narrow(app.query, 'queen OPERA');
+    expect(app.filtered().map((d: Download) => d.id)).toEqual(['7']);
+    app.narrow(app.query, 'nothing like it');
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('.empty strong').textContent).toBe(
+      'Nichts gefunden',
+    );
+    app.narrow(app.query, '');
+    app.narrow(app.order, 'title');
+    expect(app.shown()[0].title).toBe('Song 000');
+  });
+
   it('shows the server error', async () => {
     const fixture = TestBed.createComponent(App);
     const app = fixture.componentInstance as any;
