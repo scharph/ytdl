@@ -203,6 +203,20 @@ describe('App', () => {
     expect(app.playing()).toBeNull();
   });
 
+  it('empties the field and the results', async () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance as any;
+    app.url.set('abc');
+    app.info.set({ type: 'search', url: '', title: 'abc', thumbnail: '', entries: [] });
+    await fixture.whenStable();
+    fixture.nativeElement.querySelector('button.clear').click();
+    await fixture.whenStable();
+    expect(app.url()).toBe('');
+    expect(app.info()).toBeNull();
+    expect(fixture.nativeElement.querySelector('button.clear')).toBeNull();
+    expect(document.activeElement?.id).toBe('url');
+  });
+
   it('shows the server error', async () => {
     const fixture = TestBed.createComponent(App);
     const app = fixture.componentInstance as any;

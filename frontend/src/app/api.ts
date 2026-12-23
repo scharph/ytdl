@@ -117,6 +117,19 @@ export class Api {
     }
   }
 
+  /** Asks the server why a preview does not play; empty if the server can deliver it. */
+  async previewError(src: string): Promise<string> {
+    const abort = new AbortController();
+    try {
+      const response = await fetch(src, { signal: abort.signal });
+      return response.ok ? '' : ((await response.json()).error ?? '');
+    } catch {
+      return '';
+    } finally {
+      abort.abort(); // only the status matters, not the audio
+    }
+  }
+
   info(url: string): Promise<MediaInfo> {
     return firstValueFrom(this.http.post<MediaInfo>('/api/info', { url }));
   }

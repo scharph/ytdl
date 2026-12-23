@@ -42,7 +42,7 @@ Automatisch übernommen wird ein Treffer nur, wenn Titel und Interpret übereins
 
 ## Entwicklung
 
-Voraussetzungen: Go 1.27, Node ab 24.15, `yt-dlp`, `ffmpeg`, `deno` und Python 3 mit `mutagen` (Interpreter über `PYTHON_PATH` wählbar).
+Voraussetzungen: Go 1.27, Node ab 24.15, `yt-dlp`, `ffmpeg`, `deno` und Python 3 mit `mutagen` (Interpreter über `PYTHON_PATH` wählbar, `ffmpeg` über `FFMPEG_PATH`).
 
 ```bash
 cd backend && go run .

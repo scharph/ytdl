@@ -177,9 +177,23 @@ export class App {
       if (seconds !== this.elapsed()) this.elapsed.set(seconds);
     };
     this.audio.onerror = () => {
-      if (this.previewing()) {
-        this.error.set('Die Wiedergabe ist fehlgeschlagen.');
-        this.stop();
+      const src = this.previewing();
+      if (!src) return;
+      const preview = this.playing()?.kind === 'Vorschau';
+      this.stop();
+      this.error.set(
+        preview ? 'Die Vorschau ist fehlgeschlagen.' : 'Die Datei lässt sich nicht abspielen.',
+      );
+      // The audio element does not say why, so ask the server for its reason.
+      if (preview) {
+        void this.api.previewError(src).then((reason) => {
+          if (this.previewing()) return; // something else plays by now
+          this.error.set(
+            reason
+              ? `Die Vorschau ist fehlgeschlagen: ${reason}`
+              : 'Dieser Browser kann die Vorschau nicht abspielen.',
+          );
+        });
       }
     };
     // Shows running downloads in the browser tab while the page is in the background.
@@ -357,6 +371,13 @@ export class App {
   /** Clears finished entries from the list. The files stay on disk. */
   protected clearFinished(): void {
     void this.run(Promise.all(this.finished().map((d) => this.api.remove(d.id, false))));
+  }
+
+  /** Empties the field and the results, ready for the next search. */
+  protected clear(input: HTMLInputElement): void {
+    this.url.set('');
+    this.reset();
+    input.focus();
   }
 
   private reset(): void {

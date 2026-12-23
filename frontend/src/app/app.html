@@ -109,21 +109,35 @@
           <form (ngSubmit)="load()">
             <label for="url">Link oder Suchbegriff</label>
             <div class="row">
-              <input
-                pInputText
-                id="url"
-                name="url"
-                type="text"
-                autocapitalize="off"
-                spellcheck="false"
-                autocomplete="off"
-                autofocus
-                aria-describedby="url-hint"
-                (paste)="pasted($event)"
-                placeholder="Link einfügen oder auf YouTube suchen"
-                [ngModel]="url()"
-                (ngModelChange)="url.set($event)"
-              />
+              <span class="field">
+                <input
+                  #field
+                  pInputText
+                  id="url"
+                  name="url"
+                  type="text"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  autocomplete="off"
+                  autofocus
+                  aria-describedby="url-hint"
+                  (paste)="pasted($event)"
+                  placeholder="Link einfügen oder auf YouTube suchen"
+                  [ngModel]="url()"
+                  (ngModelChange)="url.set($event)"
+                />
+                @if (url()) {
+                  <button
+                    type="button"
+                    class="clear"
+                    aria-label="Feld leeren"
+                    title="Leeren"
+                    (click)="clear(field)"
+                  >
+                    <i class="pi pi-times" aria-hidden="true"></i>
+                  </button>
+                }
+              </span>
               <p-button
                 type="submit"
                 label="Suchen"

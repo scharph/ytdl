@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -198,8 +197,11 @@ func (y *YtDlp) Info(ctx context.Context, rawURL string) (Info, error) {
 	return parseInfo(stdout.Bytes())
 }
 
-// Preview streams the audio of a video. start is called with the content type
-// once the first data has arrived; an error before that means nothing was sent.
+// Preview streams the audio of a video as MP3. start is called once the
+// first data has arrived; an error before that means nothing was sent.
+//
+// YouTube's own audio is fragmented MP4 or WebM, which Safari does not play
+// from a stream that cannot seek. MP3 plays everywhere, so ffmpeg converts.
 func (y *YtDlp) Preview(ctx context.Context, rawURL string, start func(contentType string) io.Writer) error {
 	dir, err := os.MkdirTemp(y.cfg.TempDir, "preview-")
 	if err != nil {
@@ -215,33 +217,53 @@ func (y *YtDlp) Preview(ctx context.Context, rawURL string, start func(contentTy
 	args = append(args, "--quiet", "--no-warnings", "--limit-rate", "96K", "-f", "ba[ext=m4a]/ba/b", "-o", "-", "--", rawURL)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := y.command(ctx, args...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	stdout, err := cmd.StdoutPipe()
+
+	pr, pw, err := os.Pipe()
 	if err != nil {
 		return err
 	}
-	if err := cmd.Start(); err != nil {
+	var ytErr, ffErr bytes.Buffer
+	yt := y.command(ctx, args...)
+	yt.Stdout, yt.Stderr = pw, &ytErr
+	ff := exec.CommandContext(ctx, y.cfg.FFmpeg, "-hide_banner", "-loglevel", "error",
+		// Start after a little input; the default waits for seconds of it.
+		"-probesize", "64k", "-analyzeduration", "0", "-i", "pipe:0",
+		"-vn", "-c:a", "libmp3lame", "-b:a", "128k", "-f", "mp3", "pipe:1")
+	ff.Stdin, ff.Stderr = pr, &ffErr
+	stdout, err := ff.StdoutPipe()
+	if err == nil {
+		err = yt.Start()
+	}
+	if err == nil {
+		if err = ff.Start(); err != nil {
+			cancel()
+			yt.Wait()
+		}
+	}
+	// The children have their own ends; ours would keep the pipe open.
+	pr.Close()
+	pw.Close()
+	if err != nil {
 		return err
 	}
+
 	head := make([]byte, 512)
 	n, _ := io.ReadFull(stdout, head)
-	if n == 0 {
-		err := cmp.Or(cmd.Wait(), errors.New("keine Daten")) // also completes stderr
-		return ytdlpError(stderr.String(), err)
-	}
-	contentType := http.DetectContentType(head[:n])
-	if contentType == "application/octet-stream" {
-		contentType = "audio/mp4"
-	}
-	out := start(contentType)
-	if _, err := out.Write(head[:n]); err == nil {
-		_, err = io.Copy(out, stdout)
+	if n > 0 {
+		out := start("audio/mpeg")
+		if _, err := out.Write(head[:n]); err == nil {
+			io.Copy(out, stdout)
+		}
 	}
 	cancel() // the listener stopped or the stream is complete
-	cmd.Wait()
-	return nil
+	ffWait, ytWait := ff.Wait(), yt.Wait()
+	if n > 0 {
+		return nil
+	}
+	if ytErr.Len() > 0 || ffErr.Len() == 0 {
+		return ytdlpError(ytErr.String(), cmp.Or(ytWait, errors.New("keine Daten")))
+	}
+	return fmt.Errorf("ffmpeg: %s (%w)", strings.TrimSpace(ffErr.String()), cmp.Or(ffWait, errors.New("keine Daten")))
 }
 
 // Search looks for videos on YouTube. The query cannot be taken for an option

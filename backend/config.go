@@ -16,6 +16,7 @@ type Config struct {
 	StaticDir     string
 	YtDlp         string
 	Python        string // interpreter with mutagen installed
+	FFmpeg        string
 	MaxConcurrent int
 	AllowedHosts  []string // "*" allows every host
 	AuthUser      string
@@ -30,6 +31,7 @@ func loadConfig() (Config, error) {
 		StaticDir:    env("STATIC_DIR", ""),
 		YtDlp:        env("YTDLP_PATH", "yt-dlp"),
 		Python:       env("PYTHON_PATH", "python3"),
+		FFmpeg:       env("FFMPEG_PATH", "ffmpeg"),
 		AuthUser:     env("AUTH_USER", ""),
 		AuthPassword: env("AUTH_PASSWORD", ""),
 	}

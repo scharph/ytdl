@@ -68,7 +68,7 @@ func setup(t *testing.T, mod func(*Config)) *testEnv {
 	root := t.TempDir()
 	cfg := Config{
 		DownloadDir: filepath.Join(root, "dl"), ConfigDir: root, TempDir: filepath.Join(root, "tmp"),
-		YtDlp: filepath.Join(root, "yt-dlp"), MaxConcurrent: 1, AllowedHosts: []string{"youtube.com", "youtu.be"},
+		YtDlp: filepath.Join(root, "yt-dlp"), FFmpeg: filepath.Join(root, "ffmpeg"), MaxConcurrent: 1, AllowedHosts: []string{"youtube.com", "youtu.be"},
 	}
 	for _, d := range []string{cfg.DownloadDir, cfg.TempDir} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
@@ -76,6 +76,10 @@ func setup(t *testing.T, mod func(*Config)) *testEnv {
 		}
 	}
 	if err := os.WriteFile(cfg.YtDlp, []byte(fakeYtDlp), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Stands in for the conversion to MP3.
+	if err := os.WriteFile(cfg.FFmpeg, []byte("#!/bin/sh\nexec tr A-Z a-z\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if mod != nil {
@@ -264,7 +268,7 @@ func TestSearch(t *testing.T) {
 
 func TestPreview(t *testing.T) {
 	e := setup(t, nil)
-	if code, h, body := e.req(t, "GET", "/api/preview?url=https%3A%2F%2Fyoutu.be%2Fpreview", ""); code != 200 || body != "AUDIODATA" || h.Get("Content-Type") == "" {
+	if code, h, body := e.req(t, "GET", "/api/preview?url=https%3A%2F%2Fyoutu.be%2Fpreview", ""); code != 200 || body != "audiodata" || h.Get("Content-Type") != "audio/mpeg" {
 		t.Errorf("%d %q %v", code, body, h)
 	}
 	if code, _, body := e.req(t, "GET", "/api/preview?url=https%3A%2F%2Fyoutu.be%2Fpreviewfail", ""); code != 502 || !strings.Contains(body, "Video unavailable") {
