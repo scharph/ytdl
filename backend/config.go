@@ -15,6 +15,7 @@ type Config struct {
 	TempDir       string
 	StaticDir     string
 	YtDlp         string
+	Python        string // interpreter with mutagen installed
 	MaxConcurrent int
 	AllowedHosts  []string // "*" allows every host
 	AuthUser      string
@@ -28,6 +29,7 @@ func loadConfig() (Config, error) {
 		ConfigDir:    env("CONFIG_DIR", "./data/config"),
 		StaticDir:    env("STATIC_DIR", ""),
 		YtDlp:        env("YTDLP_PATH", "yt-dlp"),
+		Python:       env("PYTHON_PATH", "python3"),
 		AuthUser:     env("AUTH_USER", ""),
 		AuthPassword: env("AUTH_PASSWORD", ""),
 	}

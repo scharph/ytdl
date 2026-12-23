@@ -61,6 +61,10 @@ type rawInfo struct {
 	WebpageURL string  `json:"webpage_url"`
 	Thumbnail  string  `json:"thumbnail"`
 	Duration   float64 `json:"duration"`
+	Artist     string  `json:"artist"`
+	Track      string  `json:"track"`
+	Album      string  `json:"album"`
+	Year       int     `json:"release_year"`
 	Thumbnails []struct {
 		URL string `json:"url"`
 	} `json:"thumbnails"`
@@ -200,6 +204,7 @@ func ytdlpError(stderr string, err error) error {
 
 type Event struct {
 	Title, Thumbnail, Uploader string
+	Tags                       Tags // music metadata supplied by YouTube
 	Duration                   float64
 	Progress                   float64 // 0-100 across all streams
 	Speed                      float64
@@ -211,7 +216,7 @@ type Event struct {
 func downloadArgs(format, quality, downloadDir, workDir string) []string {
 	args := []string{
 		"--newline", "--progress", "--no-simulate",
-		"--print", "before_dl:" + markMeta + "%(.{title,thumbnail,uploader,duration})j",
+		"--print", "before_dl:" + markMeta + "%(.{title,thumbnail,uploader,duration,artist,track,album,release_year})j",
 		"--print", "before_dl:" + markStreams + "%(requested_formats.:.format_id)j",
 		"--print", "after_move:" + markFile + "%(filepath)s",
 		"--progress-template", "download:" + markProgress + "%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s",
@@ -300,7 +305,11 @@ func (p *outputParser) line(l string) {
 	if s, ok := strings.CutPrefix(l, markMeta); ok {
 		var r rawInfo
 		if json.Unmarshal([]byte(s), &r) == nil {
-			p.emit(Event{Kind: "meta", Title: r.Title, Thumbnail: r.Thumbnail, Uploader: r.Uploader, Duration: r.Duration})
+			t := Tags{Title: r.Track, Artist: r.Artist, Album: r.Album}
+			if r.Year > 0 {
+				t.Year = strconv.Itoa(r.Year)
+			}
+			p.emit(Event{Kind: "meta", Title: r.Title, Thumbnail: r.Thumbnail, Uploader: r.Uploader, Duration: r.Duration, Tags: t})
 		}
 	} else if s, ok := strings.CutPrefix(l, markStreams); ok {
 		var ids []string

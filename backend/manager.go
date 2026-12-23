@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -25,29 +26,44 @@ const (
 	Canceled    Status = "canceled"
 )
 
+// TagStatus is the outcome of the metadata lookup or of a manual edit.
+type TagStatus string
+
+const (
+	TagsMatched TagStatus = "matched"
+	TagsNone    TagStatus = "none"
+	TagsFailed  TagStatus = "failed"
+	TagsEdited  TagStatus = "edited"
+)
+
 var (
 	errShutdown = errors.New("shutdown")
 	errCanceled = errors.New("canceled")
 	errNotFound = errors.New("Download nicht gefunden")
+	errFileGone = errors.New("Datei ist nicht mehr vorhanden")
 	errState    = errors.New("Aktion im aktuellen Status nicht möglich")
 )
 
 type Job struct {
-	ID         string     `json:"id"`
-	URL        string     `json:"url"`
-	Title      string     `json:"title"`
-	Thumbnail  string     `json:"thumbnail"`
-	Uploader   string     `json:"uploader"`
-	Duration   float64    `json:"duration"`
-	Format     string     `json:"format"`
-	Quality    string     `json:"quality"`
-	Status     Status     `json:"status"`
-	Progress   float64    `json:"progress"`
-	Speed      float64    `json:"speed"`
-	ETA        int        `json:"eta"`
-	Filename   string     `json:"filename,omitempty"`
-	Size       int64      `json:"size,omitempty"`
-	Error      string     `json:"error,omitempty"`
+	ID        string  `json:"id"`
+	URL       string  `json:"url"`
+	Title     string  `json:"title"`
+	Thumbnail string  `json:"thumbnail"`
+	Uploader  string  `json:"uploader"`
+	Duration  float64 `json:"duration"`
+	Format    string  `json:"format"`
+	Quality   string  `json:"quality"`
+	Status    Status  `json:"status"`
+	Progress  float64 `json:"progress"`
+	Speed     float64 `json:"speed"`
+	ETA       int     `json:"eta"`
+	Filename  string  `json:"filename,omitempty"`
+	Size      int64   `json:"size,omitempty"`
+	Error     string  `json:"error,omitempty"`
+	// Tags hold what is known about an audio file, also before it is tagged.
+	Tags       *Tags      `json:"tags,omitempty"`
+	AutoTags   bool       `json:"autoTags,omitempty"`
+	TagStatus  TagStatus  `json:"tagStatus,omitempty"`
 	CreatedAt  time.Time  `json:"createdAt"`
 	FinishedAt *time.Time `json:"finishedAt,omitempty"`
 }
@@ -58,9 +74,15 @@ type Downloader interface {
 	Download(ctx context.Context, id, url, format, quality string, emit func(Event)) error
 }
 
+type Tagger interface {
+	Match(ctx context.Context, title, artist string, duration float64) (Tags, bool, error)
+	Write(ctx context.Context, path string, t Tags) error
+}
+
 // Manager owns the queue. Every field below mu is guarded by it.
 type Manager struct {
 	dl        Downloader
+	tagger    Tagger
 	dir       string
 	stateFile string
 	max       int
@@ -74,10 +96,10 @@ type Manager struct {
 	subs    map[chan struct{}]struct{}
 }
 
-func NewManager(dl Downloader, downloadDir, stateFile string, maxConcurrent int) (*Manager, error) {
+func NewManager(dl Downloader, tagger Tagger, downloadDir, stateFile string, maxConcurrent int) (*Manager, error) {
 	ctx, stop := context.WithCancelCause(context.Background())
 	m := &Manager{
-		dl: dl, dir: downloadDir, stateFile: stateFile, max: maxConcurrent, ctx: ctx, stop: stop,
+		dl: dl, tagger: tagger, dir: downloadDir, stateFile: stateFile, max: maxConcurrent, ctx: ctx, stop: stop,
 		running: map[string]context.CancelCauseFunc{}, subs: map[chan struct{}]struct{}{},
 	}
 	data, err := os.ReadFile(stateFile)
@@ -174,7 +196,7 @@ func (m *Manager) Retry(id string) error {
 	if j.Status != Failed && j.Status != Canceled {
 		return errState
 	}
-	j.Status, j.Error, j.Progress, j.FinishedAt = Queued, "", 0, nil
+	j.Status, j.Error, j.TagStatus, j.Progress, j.FinishedAt = Queued, "", "", 0, nil
 	m.changed()
 	return nil
 }
@@ -259,6 +281,9 @@ func (m *Manager) run(ctx context.Context, j *Job) {
 		m.apply(j, e)
 		m.notify()
 	})
+	if err == nil {
+		m.autoTag(ctx, j)
+	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -280,19 +305,94 @@ func (m *Manager) run(ctx context.Context, j *Job) {
 	m.changed()
 }
 
+// autoTag looks up metadata for a finished audio file. The download itself is
+// complete at this point, so problems here never make the job fail.
+func (m *Manager) autoTag(ctx context.Context, j *Job) {
+	m.mu.Lock()
+	if j.Format == "mp4" || !j.AutoTags || j.Tags == nil {
+		m.mu.Unlock()
+		return
+	}
+	j.Status, j.Speed, j.ETA = Processing, 0, 0
+	known, duration, path := *j.Tags, j.Duration, filepath.Join(m.dir, j.Filename)
+	m.notify()
+	m.mu.Unlock()
+
+	tags, ok, err := m.tagger.Match(ctx, known.Title, known.Artist, duration)
+	if err == nil && ok {
+		err = m.tagger.Write(ctx, path, tags)
+		if errors.Is(err, errCover) { // the text tags are still worth having
+			slog.Warn("tagging without cover", "id", j.ID, "error", err)
+			tags.CoverID = ""
+			err = m.tagger.Write(ctx, path, tags)
+		}
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch {
+	case err != nil:
+		j.TagStatus = TagsFailed
+		slog.Warn("metadata lookup failed", "id", j.ID, "error", err)
+	case ok:
+		j.Tags, j.TagStatus = &tags, TagsMatched
+		m.updateSize(j)
+	default:
+		j.TagStatus = TagsNone
+	}
+}
+
+// SetTags writes user-edited tags into a completed audio file.
+func (m *Manager) SetTags(ctx context.Context, id string, tags Tags) error {
+	j, err := m.Get(id)
+	if err != nil {
+		return err
+	}
+	if j.Status != Completed || j.Format == "mp4" {
+		return errState
+	}
+	if err := m.tagger.Write(ctx, filepath.Join(m.dir, j.Filename), tags); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return errFileGone
+		}
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if j := m.find(id); j != nil {
+		j.Tags, j.TagStatus = &tags, TagsEdited
+		m.updateSize(j)
+		m.changed()
+	}
+	return nil
+}
+
+func (m *Manager) updateSize(j *Job) {
+	if st, err := os.Stat(filepath.Join(m.dir, j.Filename)); err == nil {
+		j.Size = st.Size()
+	}
+}
+
 func (m *Manager) apply(j *Job, e Event) {
 	switch e.Kind {
 	case "meta":
 		j.Title, j.Thumbnail, j.Uploader, j.Duration = e.Title, e.Thumbnail, e.Uploader, e.Duration
+		if j.Format != "mp4" {
+			guess := guessTags(e.Title, e.Uploader)
+			t := e.Tags
+			if t.Title == "" { // no music metadata from YouTube
+				t.Title, t.Artist = guess.Title, cmp.Or(t.Artist, guess.Artist)
+			}
+			t.Artist = cmp.Or(t.Artist, guess.Artist)
+			j.Tags = &t
+		}
 	case "progress":
 		j.Status, j.Progress, j.Speed, j.ETA = Downloading, max(j.Progress, e.Progress), e.Speed, e.ETA
 	case "processing":
 		j.Status, j.Speed, j.ETA = Processing, 0, 0
 	case "file":
 		j.Filename = filepath.Base(e.File)
-		if st, err := os.Stat(filepath.Join(m.dir, j.Filename)); err == nil {
-			j.Size = st.Size()
-		}
+		m.updateSize(j)
 	}
 }
 

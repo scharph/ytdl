@@ -19,7 +19,7 @@ ARG YTDLP_VERSION=""
 RUN python3 -m venv /opt/yt-dlp \
  && /opt/yt-dlp/bin/pip install --no-cache-dir "yt-dlp[default]${YTDLP_VERSION}" \
  && ln -s /opt/yt-dlp/bin/yt-dlp /usr/local/bin/yt-dlp
-ENV DOWNLOAD_DIR=/downloads CONFIG_DIR=/config STATIC_DIR=/app/static HOME=/tmp
+ENV PYTHON_PATH=/opt/yt-dlp/bin/python DOWNLOAD_DIR=/downloads CONFIG_DIR=/config STATIC_DIR=/app/static HOME=/tmp
 COPY docker-entrypoint.sh /usr/local/bin/
 ENTRYPOINT ["docker-entrypoint.sh"]
 EXPOSE 8080

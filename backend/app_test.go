@@ -33,10 +33,30 @@ echo data > "$dir/Fake ü.mp4"
 echo "@@FILE@@$dir/Fake ü.mp4"
 `
 
+type fakeTagger struct {
+	match   bool
+	noCover bool
+	err     error
+	written []Tags
+}
+
+func (f *fakeTagger) Match(_ context.Context, title, artist string, _ float64) (Tags, bool, error) {
+	return Tags{Title: title, Artist: artist, Album: "Found", CoverID: "c"}, f.match, f.err
+}
+
+func (f *fakeTagger) Write(_ context.Context, _ string, t Tags) error {
+	if f.noCover && t.CoverID != "" {
+		return errCover
+	}
+	f.written = append(f.written, t)
+	return nil
+}
+
 type testEnv struct {
-	cfg Config
-	m   *Manager
-	srv *httptest.Server
+	tagger *fakeTagger
+	cfg    Config
+	m      *Manager
+	srv    *httptest.Server
 }
 
 func setup(t *testing.T, mod func(*Config)) *testEnv {
@@ -58,14 +78,15 @@ func setup(t *testing.T, mod func(*Config)) *testEnv {
 		mod(&cfg)
 	}
 	yt := &YtDlp{cfg: cfg}
-	m, err := NewManager(yt, cfg.DownloadDir, filepath.Join(root, "state.json"), cfg.MaxConcurrent)
+	tagger := &fakeTagger{}
+	m, err := NewManager(yt, tagger, cfg.DownloadDir, filepath.Join(root, "state.json"), cfg.MaxConcurrent)
 	if err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
-	srv := httptest.NewServer(NewServer(cfg, yt, m, done))
+	srv := httptest.NewServer(NewServer(cfg, yt, NewMetadata("python3"), m, done))
 	t.Cleanup(func() { close(done); srv.Close(); m.Close() })
-	return &testEnv{cfg, m, srv}
+	return &testEnv{tagger, cfg, m, srv}
 }
 
 func (e *testEnv) req(t *testing.T, method, path, body string, header ...string) (int, http.Header, string) {

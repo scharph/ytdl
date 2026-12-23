@@ -3,7 +3,8 @@
 Selbst gehosteter YouTube-Downloader: Go-Backend mit Warteschlange (yt-dlp, ffmpeg), Angular-Oberfläche mit [Optimus UI](https://optimus.openng.org/), ein Container.
 
 - Videos, Playlists und Kanäle (bis 200 Einträge pro Link)
-- MP4 in wählbarer Auflösung oder MP3, M4A, Opus
+- MP3 (Standard), M4A, Opus oder MP4 in wählbarer Auflösung
+- Musik-Metadaten und Cover aus dem Internet, automatisch oder von Hand bearbeitet
 - Live-Fortschritt, Abbrechen, Wiederholen; die Warteschlange übersteht Neustarts
 
 ## Start
@@ -28,9 +29,15 @@ docker compose build --pull --no-cache && docker compose up -d
 
 Für altersbeschränkte Videos oder die Meldung „Sign in to confirm you're not a bot“ eine `cookies.txt` im Netscape-Format nach `data/config/cookies.txt` legen. Ein Neustart ist nicht nötig. Die Datei enthält deine Anmeldung, also nicht weitergeben; am besten ein Zweitkonto nutzen.
 
+## Metadaten
+
+Audio-Downloads werden bei [MusicBrainz](https://musicbrainz.org) gesucht, Cover kommen vom [Cover Art Archive](https://coverartarchive.org). Beides ist kostenlos und braucht keinen API-Key. Übertragen werden Titel, Interpret und Länge.
+
+Automatisch übernommen wird ein Treffer nur, wenn Titel und Interpret übereinstimmen und die Länge höchstens 15 Sekunden abweicht. Sonst bleiben die Angaben von YouTube erhalten. Über den Stift in der Liste lassen sich alle Felder ändern und andere Treffer auswählen. Die Suche ist pro Download abschaltbar.
+
 ## Entwicklung
 
-Voraussetzungen: Go 1.27, Node ab 24.15, `yt-dlp`, `ffmpeg` und `deno`.
+Voraussetzungen: Go 1.27, Node ab 24.15, `yt-dlp`, `ffmpeg`, `deno` und Python 3 mit `mutagen` (Interpreter über `PYTHON_PATH` wählbar).
 
 ```bash
 cd backend && go run .
@@ -48,10 +55,12 @@ Die Oberfläche läuft auf <http://localhost:4200> und leitet `/api` an Port 808
 | --- | --- | --- |
 | POST | `/api/info` | Metadaten zu `{url}` |
 | GET | `/api/downloads` | Liste |
-| POST | `/api/downloads` | `{format, quality, items: [{url, title, thumbnail}]}` |
+| POST | `/api/downloads` | `{format, quality, autoTags, items: [{url, title, thumbnail}]}` |
 | POST | `/api/downloads/{id}/cancel`, `/retry` | Abbrechen, wiederholen |
 | DELETE | `/api/downloads/{id}?file=true` | Eintrag löschen, optional mit Datei |
 | GET | `/api/downloads/{id}/file` | Datei laden |
+| PUT | `/api/downloads/{id}/tags` | Tags einer Audiodatei schreiben |
+| GET | `/api/metadata?title=&artist=` | Treffer bei MusicBrainz |
 | GET | `/api/events` | Liste bei jeder Änderung (SSE) |
 | GET | `/api/health` | Healthcheck, ohne Login |
 

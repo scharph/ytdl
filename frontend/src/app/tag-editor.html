@@ -1,0 +1,83 @@
+<p-dialog
+  header="Metadaten bearbeiten"
+  [visible]="true"
+  [modal]="true"
+  [draggable]="false"
+  [resizable]="false"
+  [style]="{ width: 'min(36rem, calc(100vw - 2rem))' }"
+  (onHide)="closed.emit()"
+>
+  <form id="tags" (ngSubmit)="save()">
+    @for (f of fields; track f.key) {
+      <label [for]="'tag-' + f.key">{{ f.label }}</label>
+      <input
+        pInputText
+        [id]="'tag-' + f.key"
+        [name]="f.key"
+        [attr.inputmode]="f.numeric ? 'numeric' : null"
+        [attr.maxlength]="f.numeric ? 4 : null"
+        [ngModel]="tags()[f.key]"
+        (ngModelChange)="set(f.key, $event)"
+      />
+    }
+    @if (tags().coverId; as id) {
+      <span>Neues Cover</span>
+      <img class="cover" [src]="cover(id)" alt="Albumcover" />
+    }
+  </form>
+
+  <p-button
+    label="Online suchen"
+    icon="pi pi-search"
+    severity="secondary"
+    [outlined]="true"
+    [loading]="searching()"
+    [disabled]="!tags().title.trim()"
+    (onClick)="search()"
+  />
+
+  <div aria-live="polite">
+    @if (error()) {
+      <p-message severity="error">{{ error() }}</p-message>
+    }
+    @if (candidates(); as list) {
+      <ul>
+        @for (c of list; track $index) {
+          <li>
+            <button type="button" (click)="apply(c)">
+              <span class="thumb">
+                @if (c.coverId) {
+                  <img
+                    [src]="cover(c.coverId)"
+                    alt=""
+                    loading="lazy"
+                    (error)="$any($event.target).hidden = true"
+                  />
+                }
+              </span>
+              <span>
+                <strong>{{ c.title }}</strong>
+                <small>
+                  {{ c.artist }}{{ c.album ? ' · ' + c.album : '' }}{{ c.year ? ' · ' + c.year : ''
+                  }}{{ c.duration ? ' · ' + duration(c.duration) : '' }}
+                </small>
+              </span>
+            </button>
+          </li>
+        } @empty {
+          <li>Keine Treffer. Kürze den Titel oder prüfe den Interpreten.</li>
+        }
+      </ul>
+    }
+  </div>
+
+  <ng-template #footer>
+    <p-button label="Abbrechen" severity="secondary" [text]="true" (onClick)="closed.emit()" />
+    <p-button
+      label="Speichern"
+      [loading]="saving()"
+      [disabled]="!tags().title.trim()"
+      (onClick)="save()"
+    />
+  </ng-template>
+</p-dialog>

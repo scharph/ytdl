@@ -17,6 +17,22 @@ export interface MediaInfo {
   truncated?: boolean;
 }
 
+export interface Tags {
+  title: string;
+  artist: string;
+  album: string;
+  albumArtist: string;
+  year: string;
+  track: string;
+  genre: string;
+  /** MusicBrainz release group. Empty keeps the embedded cover. */
+  coverId?: string;
+}
+
+export interface Candidate extends Tags {
+  duration: number;
+}
+
 export interface Download {
   id: string;
   url: string;
@@ -33,11 +49,14 @@ export interface Download {
   filename?: string;
   size?: number;
   error?: string;
+  tags?: Tags;
+  tagStatus?: 'matched' | 'none' | 'failed' | 'edited';
 }
 
 export interface AddRequest {
   format: Format;
   quality: string;
+  autoTags: boolean;
   items: { url: string; title: string; thumbnail: string }[];
 }
 
@@ -76,6 +95,16 @@ export class Api {
 
   remove(id: string, file: boolean): Promise<unknown> {
     return firstValueFrom(this.http.delete(`/api/downloads/${id}`, { params: { file } }));
+  }
+
+  searchMetadata(title: string, artist: string): Promise<Candidate[]> {
+    return firstValueFrom(
+      this.http.get<Candidate[]>('/api/metadata', { params: { title, artist } }),
+    );
+  }
+
+  setTags(id: string, tags: Tags): Promise<unknown> {
+    return firstValueFrom(this.http.put(`/api/downloads/${id}/tags`, tags));
   }
 
   fileUrl(id: string): string {

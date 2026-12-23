@@ -4,6 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { Api, Download } from './api';
 import { App } from './app';
 import { bytes, duration } from './format';
+import { TagEditor } from './tag-editor';
 
 const job = (over: Partial<Download>): Download => ({
   id: '1',
@@ -72,7 +73,12 @@ describe('App', () => {
     app.selected.set(['b']);
     const adding = app.add();
     const req = http.expectOne('/api/downloads');
-    expect(req.request.body).toEqual({ format: 'mp4', quality: 'best', items: [entry('b')] });
+    expect(req.request.body).toEqual({
+      format: 'mp3',
+      quality: 'best',
+      autoTags: true,
+      items: [entry('b')],
+    });
     req.flush({ added: 1, skipped: 0 });
     await adding;
     expect(app.info()).toBeNull();
@@ -89,6 +95,40 @@ describe('App', () => {
     await loading;
     await fixture.whenStable();
     expect(fixture.nativeElement.textContent).toContain('nicht erlaubt');
+  });
+});
+
+describe('TagEditor', () => {
+  it('applies a candidate and saves the edited tags', async () => {
+    await TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    }).compileComponents();
+    const http = TestBed.inject(HttpTestingController);
+    const fixture = TestBed.createComponent(TagEditor);
+    fixture.componentRef.setInput('download', job({ format: 'mp3', title: 'Raw', uploader: 'Up' }));
+    const closed = vi.fn();
+    fixture.componentInstance.closed.subscribe(closed);
+    await fixture.whenStable();
+    const editor = fixture.componentInstance as any;
+    expect(editor.tags()).toMatchObject({ title: 'Raw', artist: 'Up' });
+    const tags = {
+      title: 'T',
+      artist: 'A',
+      album: 'B',
+      albumArtist: 'A',
+      year: '1987',
+      track: '1',
+      genre: '',
+      coverId: 'c',
+    };
+    editor.apply({ ...tags, duration: 3 });
+    editor.set('genre', 'Pop');
+    const saving = editor.save();
+    const req = http.expectOne('/api/downloads/1/tags');
+    expect(req.request.body).toEqual({ ...tags, genre: 'Pop' });
+    req.flush(null);
+    await saving;
+    expect(closed).toHaveBeenCalled();
   });
 });
 

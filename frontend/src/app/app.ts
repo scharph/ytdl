@@ -12,6 +12,7 @@ import { SelectButton } from '@openng/optimus-ui/selectbutton';
 import { Tag } from '@openng/optimus-ui/tag';
 import { Api, Download, Format, MediaInfo, Status, errorMessage } from './api';
 import { bytes, duration } from './format';
+import { TagEditor } from './tag-editor';
 
 const RESOLUTIONS = [2160, 1440, 1080, 720, 480, 360];
 
@@ -27,6 +28,7 @@ const RESOLUTIONS = [2160, 1440, 1080, 720, 480, 360];
     Select,
     SelectButton,
     Tag,
+    TagEditor,
   ],
   providers: [ConfirmationService],
   selector: 'app-root',
@@ -44,14 +46,16 @@ export class App {
   protected readonly notice = signal('');
   protected readonly info = signal<MediaInfo | null>(null);
   protected readonly selected = signal<string[]>([]);
-  protected readonly format = signal<Format>('mp4');
+  protected readonly format = signal<Format>('mp3');
   protected readonly quality = signal('best');
+  protected readonly autoTags = signal(true);
+  protected readonly editing = signal<Download | null>(null);
 
   protected readonly formats: { label: string; value: Format }[] = [
-    { label: 'Video', value: 'mp4' },
     { label: 'MP3', value: 'mp3' },
     { label: 'M4A', value: 'm4a' },
     { label: 'Opus', value: 'opus' },
+    { label: 'Video', value: 'mp4' },
   ];
 
   protected readonly qualities = computed(() => {
@@ -122,6 +126,7 @@ export class App {
       const { added, skipped } = await this.api.add({
         format: this.format(),
         quality: this.quality(),
+        autoTags: this.autoTags(),
         items: items.map(({ url, title, thumbnail }) => ({ url, title, thumbnail })),
       });
       this.reset();
@@ -163,6 +168,11 @@ export class App {
       rejectButtonProps: { severity: 'secondary', outlined: true },
       accept: () => void this.run(this.api.remove(d.id, true)),
     });
+  }
+
+  protected tagSummary(d: Download): string {
+    const t = d.tags;
+    return t ? [t.artist, t.title, t.album, t.year].filter(Boolean).join(' · ') : '';
   }
 
   /** Clears finished entries from the list. The files stay on disk. */

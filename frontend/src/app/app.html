@@ -111,6 +111,17 @@
             [ngModel]="quality()"
             (ngModelChange)="quality.set($event)"
           />
+        } @else {
+          <span class="check">
+            <p-checkbox
+              inputId="autoTags"
+              name="autoTags"
+              [binary]="true"
+              [ngModel]="autoTags()"
+              (ngModelChange)="autoTags.set($event)"
+            />
+            <label for="autoTags">Metadaten online suchen</label>
+          </span>
         }
         <p-button
           icon="pi pi-download"
@@ -172,6 +183,13 @@
             } @else if (d.status === 'processing') {
               <p-progressbar mode="indeterminate" [attr.aria-label]="'Verarbeitung ' + d.title" />
             }
+            @if (d.tagStatus === 'matched' || d.tagStatus === 'edited') {
+              <p class="muted">{{ tagSummary(d) }}</p>
+            } @else if (d.tagStatus === 'none') {
+              <p class="muted">Keine Metadaten gefunden</p>
+            } @else if (d.tagStatus === 'failed') {
+              <p class="muted">Metadatensuche fehlgeschlagen</p>
+            }
             @if (d.error) {
               <p class="error">{{ d.error }}</p>
             }
@@ -179,6 +197,16 @@
           <div class="actions">
             @switch (d.status) {
               @case ('completed') {
+                @if (d.format !== 'mp4') {
+                  <p-button
+                    icon="pi pi-pencil"
+                    [text]="true"
+                    severity="secondary"
+                    ariaLabel="Metadaten bearbeiten"
+                    title="Metadaten bearbeiten"
+                    (onClick)="editing.set(d)"
+                  />
+                }
                 <a
                   class="save"
                   [href]="api.fileUrl(d.id)"
@@ -236,3 +264,6 @@
   </section>
 </main>
 <p-confirmdialog [style]="{ width: 'min(28rem, calc(100vw - 2rem))' }" />
+@if (editing(); as d) {
+  <app-tag-editor [download]="d" (closed)="editing.set(null)" />
+}

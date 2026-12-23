@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -17,13 +18,14 @@ import (
 type Server struct {
 	cfg     Config
 	yt      *YtDlp
+	meta    *Metadata
 	m       *Manager
 	infoSem chan struct{}
 	done    <-chan struct{} // closed on shutdown to end event streams
 }
 
-func NewServer(cfg Config, yt *YtDlp, m *Manager, done <-chan struct{}) http.Handler {
-	s := &Server{cfg: cfg, yt: yt, m: m, infoSem: make(chan struct{}, 3), done: done}
+func NewServer(cfg Config, yt *YtDlp, meta *Metadata, m *Manager, done <-chan struct{}) http.Handler {
+	s := &Server{cfg: cfg, yt: yt, meta: meta, m: m, infoSem: make(chan struct{}, 3), done: done}
 	api := http.NewServeMux()
 	api.HandleFunc("POST /api/info", s.info)
 	api.HandleFunc("GET /api/downloads", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, m.List()) })
@@ -34,6 +36,8 @@ func NewServer(cfg Config, yt *YtDlp, m *Manager, done <-chan struct{}) http.Han
 		s.action(func(id string) error { return m.Delete(id, r.URL.Query().Get("file") == "true") })(w, r)
 	})
 	api.HandleFunc("GET /api/downloads/{id}/file", s.file)
+	api.HandleFunc("PUT /api/downloads/{id}/tags", s.setTags)
+	api.HandleFunc("GET /api/metadata", s.searchMetadata)
 	api.HandleFunc("GET /api/events", s.events)
 	if cfg.StaticDir != "" {
 		api.Handle("GET /", http.FileServer(http.Dir(cfg.StaticDir)))
@@ -97,7 +101,9 @@ func (s *Server) add(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Format  string `json:"format"`
 		Quality string `json:"quality"`
-		Items   []struct {
+		// AutoTags looks up music metadata online; it applies to audio only.
+		AutoTags bool `json:"autoTags"`
+		Items    []struct {
 			URL       string `json:"url"`
 			Title     string `json:"title"`
 			Thumbnail string `json:"thumbnail"`
@@ -106,6 +112,7 @@ func (s *Server) add(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
+	req.Format = cmp.Or(req.Format, "mp3")
 	if req.Format != "mp4" {
 		req.Quality = "best"
 	}
@@ -126,10 +133,32 @@ func (s *Server) add(w http.ResponseWriter, r *http.Request) {
 		if it.Title == "" {
 			it.Title = it.URL
 		}
-		jobs = append(jobs, Job{URL: it.URL, Title: it.Title, Thumbnail: it.Thumbnail, Format: req.Format, Quality: req.Quality})
+		jobs = append(jobs, Job{URL: it.URL, Title: it.Title, Thumbnail: it.Thumbnail, Format: req.Format, Quality: req.Quality, AutoTags: req.AutoTags && req.Format != "mp4"})
 	}
 	added := s.m.Add(jobs)
 	writeJSON(w, http.StatusCreated, map[string]int{"added": added, "skipped": len(jobs) - added})
+}
+
+func (s *Server) searchMetadata(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	list, err := s.meta.Search(r.Context(), q.Get("title"), q.Get("artist"), 0)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list[:min(len(list), 15)])
+}
+
+func (s *Server) setTags(w http.ResponseWriter, r *http.Request) {
+	var t Tags
+	if !readJSON(w, r, &t) {
+		return
+	}
+	if err := t.validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	s.action(func(id string) error { return s.m.SetTags(r.Context(), id, t) })(w, r)
 }
 
 func (s *Server) action(f func(id string) error) http.HandlerFunc {
@@ -137,7 +166,7 @@ func (s *Server) action(f func(id string) error) http.HandlerFunc {
 		switch err := f(r.PathValue("id")); {
 		case err == nil:
 			w.WriteHeader(http.StatusNoContent)
-		case errors.Is(err, errNotFound):
+		case errors.Is(err, errNotFound), errors.Is(err, errFileGone):
 			writeError(w, http.StatusNotFound, err)
 		case errors.Is(err, errState):
 			writeError(w, http.StatusConflict, err)
@@ -155,7 +184,7 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request) {
 	}
 	f, err := os.OpenInRoot(s.cfg.DownloadDir, j.Filename)
 	if err != nil {
-		writeError(w, http.StatusNotFound, errors.New("Datei ist nicht mehr vorhanden"))
+		writeError(w, http.StatusNotFound, errFileGone)
 		return
 	}
 	defer f.Close()
