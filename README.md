@@ -5,6 +5,8 @@ Selbst gehosteter YouTube-Downloader: Go-Backend mit Warteschlange (yt-dlp, ffmp
 - Videos, Playlists und Kanäle (bis 200 Einträge pro Link)
 - YouTube-Suche nach Stichwort mit Auswahl aus 20 Treffern
 - Vorhören vor dem Download und Anhören fertiger Dateien im Browser
+- Player im Seitenkopf mit Pause, Spulen und nächstem Titel
+- Getaggte Audio-Dateien landen in `Künstler/Album/Titel` (abschaltbar)
 - Einstellungen für angebotene Formate, deren Reihenfolge, Videoauflösung und Metadatensuche
 - MP3 (Standard), M4A, Opus oder MP4 in wählbarer Auflösung
 - Musik-Metadaten und Cover aus dem Internet, automatisch oder von Hand bearbeitet
@@ -66,7 +68,7 @@ Die Oberfläche läuft auf <http://localhost:4200> und leitet `/api` an Port 808
 | GET | `/api/downloads/{id}/file` | Datei laden |
 | PUT | `/api/downloads/{id}/tags` | Tags einer Audiodatei schreiben |
 | GET | `/api/metadata?title=&artist=` | Treffer bei MusicBrainz |
-| GET, PUT | `/api/settings` | Einstellungen `{formats, quality, autoTags}` |
+| GET, PUT | `/api/settings` | Einstellungen `{formats, quality, autoTags, organize}` |
 | GET | `/api/events` | Liste bei jeder Änderung (SSE) |
 | GET | `/api/health` | Healthcheck, ohne Login |
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -82,11 +83,12 @@ func setup(t *testing.T, mod func(*Config)) *testEnv {
 	}
 	yt := &YtDlp{cfg: cfg}
 	tagger := &fakeTagger{}
-	m, err := NewManager(yt, tagger, cfg.DownloadDir, filepath.Join(root, "state.json"), cfg.MaxConcurrent)
+	settings, err := LoadSettings(filepath.Join(root, "settings.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	settings, err := LoadSettings(filepath.Join(root, "settings.json"))
+	m, err := NewManager(yt, tagger, cfg.DownloadDir, filepath.Join(root, "state.json"), cfg.MaxConcurrent,
+		func() bool { return settings.Get().Organize })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,6 +275,69 @@ func TestPreview(t *testing.T) {
 	}
 	if left, _ := os.ReadDir(e.cfg.TempDir); len(left) != 0 {
 		t.Errorf("temp not cleaned: %v", left)
+	}
+}
+
+func TestOrganize(t *testing.T) {
+	e := setup(t, nil)
+	e.tagger.match = true
+	body := `{"format":"mp3","autoTags":true,"items":[{"url":"https://youtu.be/%s"}]}`
+	e.req(t, "POST", "/api/downloads", fmt.Sprintf(body, "one"))
+	first := e.wait(t, e.m.List()[0].ID, Completed)
+	if first.Filename != "u/Found/Fake ü title.mp4" {
+		t.Fatalf("filename %q", first.Filename)
+	}
+	code, h, data := e.req(t, "GET", "/api/downloads/"+first.ID+"/file", "")
+	if code != 200 || data != "data\n" || !strings.Contains(h.Get("Content-Disposition"), "Fake") || strings.Contains(h.Get("Content-Disposition"), "Found") {
+		t.Fatalf("file: %d %q %v", code, data, h)
+	}
+
+	// The same tags again must not overwrite the first file.
+	e.req(t, "POST", "/api/downloads", fmt.Sprintf(body, "two"))
+	var second Job
+	for _, j := range e.m.List() {
+		if j.ID != first.ID {
+			second = e.wait(t, j.ID, Completed)
+		}
+	}
+	if second.Filename != "u/Found/Fake ü title (2).mp4" {
+		t.Fatalf("second filename %q", second.Filename)
+	}
+
+	// Edited tags move the file, cannot leave the directory and clean up.
+	if code, _, body := e.req(t, "PUT", "/api/downloads/"+first.ID+"/tags", `{"title":"../../x","artist":"AC/DC"}`); code != 204 {
+		t.Fatalf("tags: %d %s", code, body)
+	}
+	if j, _ := e.m.Get(first.ID); j.Filename != "AC_DC/_.._x.mp4" {
+		t.Fatalf("moved to %q", j.Filename)
+	}
+	if _, err := os.Stat(filepath.Join(e.cfg.DownloadDir, "AC_DC", "_.._x.mp4")); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{first.ID, second.ID} {
+		if code, _, body := e.req(t, "DELETE", "/api/downloads/"+id+"?file=true", ""); code != 204 {
+			t.Fatalf("delete: %d %s", code, body)
+		}
+	}
+	if left, _ := os.ReadDir(e.cfg.DownloadDir); len(left) != 0 {
+		t.Fatalf("left behind: %v", left)
+	}
+}
+
+func TestPathPart(t *testing.T) {
+	for in, want := range map[string]string{
+		"..": "", " . ": "", "a/b\\c": "a_b_c", ".hidden": "hidden", "What?": "What_", "ok ": "ok",
+		strings.Repeat("ä", 150): strings.Repeat("ä", 100),
+	} {
+		if got := pathPart(in); got != want {
+			t.Errorf("pathPart(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if p := libraryPath(Tags{Title: "T", Artist: "A"}, ".mp3"); p != "A/T.mp3" {
+		t.Error(p)
+	}
+	if p := libraryPath(Tags{Title: "T"}, ".mp3"); p != "" {
+		t.Error(p)
 	}
 }
 

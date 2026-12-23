@@ -17,10 +17,12 @@ type Settings struct {
 	Quality string `json:"quality"`
 	// AutoTags looks up music metadata online for audio downloads.
 	AutoTags bool `json:"autoTags"`
+	// Organize moves tagged audio files to Artist/Album/Title.
+	Organize bool `json:"organize"`
 }
 
 func defaultSettings() Settings {
-	return Settings{Formats: []string{"mp3", "m4a", "opus", "mp4"}, Quality: "best", AutoTags: true}
+	return Settings{Formats: []string{"mp3", "m4a", "opus", "mp4"}, Quality: "best", AutoTags: true, Organize: true}
 }
 
 func (s Settings) validate() error {

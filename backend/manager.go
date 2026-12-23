@@ -86,6 +86,7 @@ type Manager struct {
 	dir       string
 	stateFile string
 	max       int
+	organized func() bool // whether tagged files are sorted into folders
 	ctx       context.Context
 	stop      context.CancelCauseFunc
 	wg        sync.WaitGroup
@@ -96,10 +97,10 @@ type Manager struct {
 	subs    map[chan struct{}]struct{}
 }
 
-func NewManager(dl Downloader, tagger Tagger, downloadDir, stateFile string, maxConcurrent int) (*Manager, error) {
+func NewManager(dl Downloader, tagger Tagger, downloadDir, stateFile string, maxConcurrent int, organized func() bool) (*Manager, error) {
 	ctx, stop := context.WithCancelCause(context.Background())
 	m := &Manager{
-		dl: dl, tagger: tagger, dir: downloadDir, stateFile: stateFile, max: maxConcurrent, ctx: ctx, stop: stop,
+		dl: dl, tagger: tagger, dir: downloadDir, stateFile: stateFile, max: maxConcurrent, organized: organized, ctx: ctx, stop: stop,
 		running: map[string]context.CancelCauseFunc{}, subs: map[chan struct{}]struct{}{},
 	}
 	data, err := os.ReadFile(stateFile)
@@ -213,9 +214,16 @@ func (m *Manager) Delete(id string, deleteFile bool) error {
 		return errState
 	}
 	if deleteFile && j.Filename != "" && !slices.ContainsFunc(m.jobs, func(o *Job) bool { return o != j && o.Filename == j.Filename }) {
-		if err := os.Remove(filepath.Join(m.dir, filepath.Base(j.Filename))); err != nil && !errors.Is(err, os.ErrNotExist) {
+		// The name comes from the state file, so it must not leave the directory.
+		root, err := os.OpenRoot(m.dir)
+		if err != nil {
 			return err
 		}
+		defer root.Close()
+		if err := root.Remove(j.Filename); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		prune(root, j.Filename)
 	}
 	m.jobs = slices.DeleteFunc(m.jobs, func(o *Job) bool { return o == j })
 	m.changed()
@@ -336,6 +344,7 @@ func (m *Manager) autoTag(ctx context.Context, j *Job) {
 		slog.Warn("metadata lookup failed", "id", j.ID, "error", err)
 	case ok:
 		j.Tags, j.TagStatus = &tags, TagsMatched
+		m.organize(j)
 		m.updateSize(j)
 	default:
 		j.TagStatus = TagsNone
@@ -361,6 +370,7 @@ func (m *Manager) SetTags(ctx context.Context, id string, tags Tags) error {
 	defer m.mu.Unlock()
 	if j := m.find(id); j != nil {
 		j.Tags, j.TagStatus = &tags, TagsEdited
+		m.organize(j)
 		m.updateSize(j)
 		m.changed()
 	}

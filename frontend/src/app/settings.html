@@ -80,5 +80,19 @@
   <p class="muted">
     Sucht Titel, Album, Jahr und Cover bei MusicBrainz. Alles lässt sich danach noch bearbeiten.
   </p>
+  <div class="field">
+    <p-checkbox
+      inputId="organize"
+      name="organize"
+      [binary]="true"
+      [ngModel]="api.settings().organize"
+      (ngModelChange)="update({ organize: $event })"
+    />
+    <label for="organize">Dateien in Ordner nach Künstler und Album sortieren</label>
+  </div>
+  <p class="muted">
+    Gilt für Audio-Dateien mit gefundenen oder bearbeiteten Metadaten:
+    <code>Künstler/Album/Titel.mp3</code>. Vorhandene Dateien bleiben, wo sie sind.
+  </p>
 </section>
 <p class="muted">Änderungen werden sofort gespeichert und gelten auf allen Geräten.</p>

@@ -18,6 +18,27 @@ import { bytes, dateTime, duration } from './format';
 import { SettingsPanel } from './settings';
 import { TagEditor } from './tag-editor';
 
+/** The video's ID, so that the different spellings of a link compare equal. */
+export function videoId(url: string): string {
+  try {
+    const u = new URL(url);
+    const id =
+      u.searchParams.get('v') ??
+      (u.hostname === 'youtu.be'
+        ? u.pathname.slice(1)
+        : /^\/(?:shorts|embed|live)\/([^/]+)/.exec(u.pathname)?.[1]);
+    return id || url;
+  } catch {
+    return url;
+  }
+}
+
+interface Playing {
+  title: string;
+  thumbnail?: string;
+  kind: 'Vorschau' | 'Download';
+}
+
 @Component({
   imports: [
     FormsModule,
@@ -69,6 +90,29 @@ export class App {
   private readonly audio = new Audio();
   protected readonly previewing = signal<string | null>(null);
   protected readonly buffering = signal(false);
+  /** What the player in the header shows. */
+  protected readonly playing = signal<Playing | null>(null);
+  protected readonly elapsed = signal(0);
+  /** Length in seconds; 0 for a preview, which is a stream of unknown length. */
+  protected readonly total = signal(0);
+  protected readonly paused = signal(false);
+  /** The finished downloads before and after the one that is playing. */
+  protected readonly neighbours = computed(() => {
+    const list = this.api.downloads().filter((d) => d.status === 'completed');
+    const at = list.findIndex((d) => this.api.fileUrl(d.id) === this.previewing());
+    return at < 0 ? {} : { previous: list[at - 1], next: list[at + 1] };
+  });
+  /** Videos that are in the queue or downloaded already. */
+  protected readonly have = computed(
+    () =>
+      new Set(
+        this.api
+          .downloads()
+          .filter((d) => d.status !== 'failed' && d.status !== 'canceled')
+          .map((d) => videoId(d.url)),
+      ),
+  );
+  protected readonly videoId = videoId;
 
   /** The download button's format; the others are in its menu. */
   protected readonly primary = computed(() => this.api.settings().formats[0]);
@@ -117,7 +161,21 @@ export class App {
     destroyRef.onDestroy(() => this.stop());
     this.audio.onplaying = () => this.buffering.set(false);
     this.audio.onwaiting = () => this.buffering.set(true);
-    this.audio.onended = () => this.stop();
+    this.audio.onended = () => {
+      // Finished downloads play one after the other, like an album.
+      const next = this.playing()?.kind === 'Download' && this.neighbours().next;
+      if (next) this.play(next);
+      else this.stop();
+    };
+    this.audio.onpause = () => this.paused.set(true);
+    this.audio.onplay = () => this.paused.set(false);
+    this.audio.ondurationchange = () =>
+      this.total.set(Number.isFinite(this.audio.duration) ? Math.floor(this.audio.duration) : 0);
+    this.audio.ontimeupdate = () => {
+      // Whole seconds only, so that the header is not redrawn four times a second.
+      const seconds = Math.floor(this.audio.currentTime);
+      if (seconds !== this.elapsed()) this.elapsed.set(seconds);
+    };
     this.audio.onerror = () => {
       if (this.previewing()) {
         this.error.set('Die Wiedergabe ist fehlgeschlagen.');
@@ -134,22 +192,50 @@ export class App {
     history.replaceState(null, '', tab === 'add' ? location.pathname : `#${tab}`);
   }
 
-  protected toggle(src: string): void {
+  protected toggle(
+    src: string,
+    media: { title: string; thumbnail?: string },
+    kind: Playing['kind'],
+  ): void {
     if (this.previewing() === src) {
       this.stop();
       return;
     }
     this.error.set('');
     this.previewing.set(src);
+    this.playing.set({ title: media.title, thumbnail: media.thumbnail, kind });
+    this.elapsed.set(0);
+    this.total.set(0);
+    this.paused.set(false);
     this.buffering.set(true);
     this.audio.src = src;
     // Rejections are reported by onerror; stopping early is not an error.
     this.audio.play()?.catch(() => undefined);
   }
 
-  private stop(): void {
+  protected play(d: Download | undefined): void {
+    if (!d) return;
+    // The tags name the song; the video's title is often longer and noisier.
+    const title = d.tags?.title
+      ? [d.tags.artist, d.tags.title].filter(Boolean).join(' – ')
+      : d.title;
+    this.toggle(this.api.fileUrl(d.id), { title, thumbnail: d.thumbnail }, 'Download');
+  }
+
+  protected pause(): void {
+    if (this.audio.paused) this.audio.play()?.catch(() => undefined);
+    else this.audio.pause();
+  }
+
+  protected seek(seconds: number): void {
+    this.audio.currentTime = seconds;
+    this.elapsed.set(Math.floor(seconds));
+  }
+
+  protected stop(): void {
     if (!this.previewing()) return;
     this.previewing.set(null);
+    this.playing.set(null);
     this.buffering.set(false);
     this.audio.pause();
     this.audio.removeAttribute('src');
@@ -256,7 +342,10 @@ export class App {
       rejectLabel: 'Behalten',
       acceptButtonProps: { severity: 'danger' },
       rejectButtonProps: { severity: 'secondary', outlined: true },
-      accept: () => void this.run(this.api.remove(d.id, true)),
+      accept: () => {
+        if (this.previewing() === this.api.fileUrl(d.id)) this.stop();
+        void this.run(this.api.remove(d.id, true));
+      },
     });
   }
 
@@ -272,7 +361,6 @@ export class App {
 
   private reset(): void {
     this.queued.set(new Set());
-    this.stop();
     this.info.set(null);
     this.error.set('');
   }

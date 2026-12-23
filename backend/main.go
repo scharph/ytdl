@@ -33,7 +33,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	m, err := NewManager(yt, meta, cfg.DownloadDir, filepath.Join(cfg.ConfigDir, "downloads.json"), cfg.MaxConcurrent)
+	m, err := NewManager(yt, meta, cfg.DownloadDir, filepath.Join(cfg.ConfigDir, "downloads.json"), cfg.MaxConcurrent,
+		func() bool { return settings.Get().Organize })
 	if err != nil {
 		return err
 	}

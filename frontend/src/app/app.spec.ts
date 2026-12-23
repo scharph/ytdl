@@ -3,7 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { MessageService } from '@openng/optimus-ui/api';
 import { Api, Download } from './api';
-import { App } from './app';
+import { App, videoId } from './app';
 import { bytes, duration } from './format';
 import { SettingsPanel } from './settings';
 import { TagEditor } from './tag-editor';
@@ -141,13 +141,17 @@ describe('App', () => {
     vi.spyOn(HTMLMediaElement.prototype, 'load').mockReturnValue();
     const fixture = TestBed.createComponent(App);
     const app = fixture.componentInstance as any;
-    app.toggle('/api/preview?url=a');
-    app.toggle('/api/preview?url=b');
+    app.toggle('/api/preview?url=a', { title: 'A' }, 'Vorschau');
+    app.toggle('/api/preview?url=b', { title: 'B', thumbnail: 't' }, 'Vorschau');
     expect(play).toHaveBeenCalledTimes(2);
     expect(app.previewing()).toBe('/api/preview?url=b');
     expect(app.audio.src).toContain('/api/preview?url=b');
-    app.toggle('/api/preview?url=b');
+    expect(app.playing()).toEqual({ title: 'B', thumbnail: 't', kind: 'Vorschau' });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.player strong').textContent).toBe('B');
+    fixture.nativeElement.querySelector('.player button[aria-label="Wiedergabe beenden"]').click();
     expect(app.previewing()).toBeNull();
+    expect(app.playing()).toBeNull();
     expect(app.audio.hasAttribute('src')).toBe(false);
   });
 
@@ -170,6 +174,33 @@ describe('App', () => {
       format: 'mp4',
       quality: '720',
     });
+  });
+
+  it('plays finished downloads in a row and knows what is downloaded', async () => {
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+    const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockReturnValue();
+    vi.spyOn(HTMLMediaElement.prototype, 'load').mockReturnValue();
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance as any;
+    const job = (id: string, status: string, url: string) => ({ id, status, url, title: id });
+    TestBed.inject(Api).downloads.set([
+      job('1', 'completed', 'https://youtu.be/aaa'),
+      job('2', 'failed', 'https://www.youtube.com/watch?v=bbb'),
+      job('3', 'completed', 'https://www.youtube.com/watch?v=ccc&list=x'),
+    ] as any);
+    expect([...app.have()]).toEqual(['aaa', 'ccc']);
+    expect(app.have().has(videoId('https://www.youtube.com/watch?v=aaa'))).toBe(true);
+
+    app.play(TestBed.inject(Api).downloads()[0]);
+    expect(app.neighbours().previous).toBeUndefined();
+    expect(app.neighbours().next.id).toBe('3'); // the failed one is skipped
+    vi.spyOn(HTMLMediaElement.prototype, 'paused', 'get').mockReturnValue(false);
+    app.pause();
+    expect(pause).toHaveBeenCalled();
+    app.audio.onended();
+    expect(app.playing()).toMatchObject({ title: '3', kind: 'Download' });
+    app.audio.onended();
+    expect(app.playing()).toBeNull();
   });
 
   it('shows the server error', async () => {

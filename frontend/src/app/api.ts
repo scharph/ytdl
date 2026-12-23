@@ -17,6 +17,8 @@ export interface Settings {
   formats: Format[];
   quality: string;
   autoTags: boolean;
+  /** Sorts tagged audio files into Artist/Album folders. */
+  organize: boolean;
 }
 export type Status = 'queued' | 'downloading' | 'processing' | 'completed' | 'failed' | 'canceled';
 
@@ -83,7 +85,12 @@ export class Api {
   readonly downloads = signal<Download[]>([]);
   readonly connected = signal(true);
   /** The server's defaults, until the stored settings have arrived. */
-  readonly settings = signal<Settings>({ formats: ALL_FORMATS, quality: 'best', autoTags: true });
+  readonly settings = signal<Settings>({
+    formats: ALL_FORMATS,
+    quality: 'best',
+    autoTags: true,
+    organize: true,
+  });
 
   /** Keeps `downloads` in sync. EventSource reconnects on its own. */
   connect(): () => void {

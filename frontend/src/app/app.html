@@ -4,6 +4,78 @@
     @if (!api.connected()) {
       <p-tag severity="warn" value="Verbindung unterbrochen" />
     }
+    @if (playing(); as p) {
+      <section class="player" aria-label="Läuft gerade">
+        @if (p.thumbnail) {
+          <img [src]="p.thumbnail" alt="" />
+        }
+        <div class="text">
+          <strong [title]="p.title">{{ p.title }}</strong>
+          <small class="muted">
+            {{ p.kind }} ·
+            {{ buffering() ? 'lädt …' : duration(elapsed()) }}
+            @if (total()) {
+              / {{ duration(total()) }}
+            }
+          </small>
+        </div>
+        <div class="controls">
+          @if (p.kind === 'Download') {
+            <p-button
+              icon="pi pi-step-backward"
+              [rounded]="true"
+              [text]="true"
+              severity="secondary"
+              [disabled]="!neighbours().previous"
+              ariaLabel="Vorheriger Titel"
+              title="Vorheriger Titel"
+              (onClick)="play(neighbours().previous)"
+            />
+          }
+          <p-button
+            [icon]="paused() ? 'pi pi-play' : 'pi pi-pause'"
+            [rounded]="true"
+            [text]="true"
+            [ariaLabel]="paused() ? 'Fortsetzen' : 'Pausieren'"
+            [title]="paused() ? 'Fortsetzen' : 'Pausieren'"
+            (onClick)="pause()"
+          />
+          @if (p.kind === 'Download') {
+            <p-button
+              icon="pi pi-step-forward"
+              [rounded]="true"
+              [text]="true"
+              severity="secondary"
+              [disabled]="!neighbours().next"
+              ariaLabel="Nächster Titel"
+              title="Nächster Titel"
+              (onClick)="play(neighbours().next)"
+            />
+          }
+          <p-button
+            icon="pi pi-times"
+            [rounded]="true"
+            [text]="true"
+            severity="secondary"
+            ariaLabel="Wiedergabe beenden"
+            title="Beenden"
+            (onClick)="stop()"
+          />
+        </div>
+        @if (total()) {
+          <input
+            class="seek"
+            type="range"
+            min="0"
+            [max]="total()"
+            [value]="elapsed()"
+            aria-label="Position"
+            [attr.aria-valuetext]="duration(elapsed()) + ' von ' + duration(total())"
+            (input)="seek($any($event.target).valueAsNumber)"
+          />
+        }
+      </section>
+    }
   </header>
 
   <p-tabs [value]="tab()" (valueChange)="select($event)">
@@ -159,7 +231,7 @@
                       severity="secondary"
                       [outlined]="true"
                       [loading]="buffering() && previewing() === src"
-                      (onClick)="toggle(src)"
+                      (onClick)="toggle(src, i, 'Vorschau')"
                     />
                   }
                 </div>
@@ -204,6 +276,14 @@
                           <small class="muted">{{ e.uploader }}</small>
                         }
                       </label>
+                      @if (have().has(videoId(e.url))) {
+                        <i
+                          class="pi pi-check-circle have"
+                          role="img"
+                          aria-label="Schon in den Downloads"
+                          title="Schon in den Downloads"
+                        ></i>
+                      }
                       @if (e.duration) {
                         <span class="muted">{{ duration(e.duration) }}</span>
                       }
@@ -215,7 +295,7 @@
                         [loading]="buffering() && previewing() === src"
                         [ariaLabel]="previewing() === src ? 'Stoppen' : 'Vorhören'"
                         [title]="previewing() === src ? 'Stoppen' : 'Vorhören'"
-                        (onClick)="toggle(src)"
+                        (onClick)="toggle(src, e, 'Vorschau')"
                       />
                       @if (!multi()) {
                         @if (queued().has(e.url)) {
@@ -348,7 +428,7 @@
                       [loading]="buffering() && previewing() === src"
                       [ariaLabel]="previewing() === src ? 'Stoppen' : 'Anhören'"
                       [title]="previewing() === src ? 'Stoppen' : 'Anhören'"
-                      (onClick)="toggle(src)"
+                      (onClick)="previewing() === src ? stop() : play(d)"
                     />
                     @if (d.format !== 'mp4') {
                       <p-button

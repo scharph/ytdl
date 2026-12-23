@@ -12,6 +12,7 @@ import (
 	"mime"
 	"net/http"
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -265,8 +266,8 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": j.Filename}))
-	http.ServeContent(w, r, j.Filename, st.ModTime(), f)
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": path.Base(j.Filename)}))
+	http.ServeContent(w, r, path.Base(j.Filename), st.ModTime(), f)
 }
 
 // events streams the complete list on every change, at most twice per second.
